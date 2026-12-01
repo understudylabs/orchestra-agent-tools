@@ -13,6 +13,16 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [0.10.17] — 2026-12-01
+
+### Fixed
+
+- Tighten command guard parsing and flag handling.
+
+### Changed
+
+- Update dependencies flagged by npm audit.
+
 ## [0.10.16] — 2026-11-06
 
 - Register the Orchestra plugin for Codex Desktop without requiring the Codex CLI. Preserve existing personal marketplace entries and explain the remaining Desktop activation step.

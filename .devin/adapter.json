@@ -1,6 +1,6 @@
 {
   "name": "understudy-devin-adapter",
-  "version": "0.10.16",
+  "version": "0.10.17",
   "skills": "./skills",
   "discovery": "AGENTS.md rule injection + knowledge notes"
 }
