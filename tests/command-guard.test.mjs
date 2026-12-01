@@ -187,6 +187,10 @@ test("command guard allows the commands agents run every day", () => {
     "terraform plan",
     "gh pr view 12 --json title",
     "gh api repos/x/y --jq .name",
+    "for f in a b; do rg 'rm -rf' $f; done",
+    "case $1 in build) npm run build;; *) npm test;; esac",
+    "./node_modules/.bin/tsc --noEmit",
+    "~/bin/tool --version",
   ];
   for (const command of everyday) {
     assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
@@ -321,4 +325,82 @@ test("command guard unwraps more wrapper programs", () => {
 test("command guard expands simple brace lists", () => {
   expectBlocked([["{rm,-rf,~}", "filesystem.rm-critical-target"]]);
   assert.equal(ruleFor("mkdir -p src/{a,b}"), "allow");
+});
+
+test("command guard requires a plain program name in command position", () => {
+  expectBlocked([
+    ["'git' status", "shell.unresolved-command-name"],
+    ["\"$TOOL\" run", "shell.unresolved-command-name"],
+    ["$(echo ls) -la", "shell.unresolved-command-name"],
+    ["sudo \\ls", "shell.unresolved-command-name"],
+    ["./scr*pt.sh", "shell.unresolved-command-name"],
+  ]);
+});
+
+test("command guard reads a carriage return as part of a word", () => {
+  expectBlocked([["echo \r#; rm -rf ~", "filesystem.rm-critical-target"]]);
+});
+
+test("command guard decides arithmetic at the first inner close", () => {
+  expectBlocked([
+    ["echo \"$((r\\m -rf ~); : \"(\"))\"", "filesystem.rm-critical-target"],
+    ["echo $(('rm' -rf ~) ; ('rm' -rf ~))", "filesystem.rm-critical-target"],
+  ]);
+  assert.equal(ruleFor("echo $(( (1 + 2) * (3 + 4) ))"), "allow");
+});
+
+test("command guard tracks case after leading reserved words", () => {
+  expectBlocked([
+    ["echo \"$(if :; then case a in a) r\\m -rf ~;; esac; fi)\"", "filesystem.rm-critical-target"],
+    ["echo \"$(while :; do case a in a) r\\m -rf ~;; esac; done)\"", "filesystem.rm-critical-target"],
+  ]);
+});
+
+test("command guard checks strace output pipes and keeps wrapper options visible", () => {
+  expectBlocked([
+    ["strace -o '|rm -rf ~' true", "filesystem.rm-critical-target"],
+    ["strace -o '!rm -rf ~' true", "filesystem.rm-critical-target"],
+  ]);
+});
+
+test("command guard reads flock -c only directly after the lock file", () => {
+  expectBlocked([["flock /tmp/lock 'rm' -rf ~ -- -c true", "filesystem.rm-critical-target"]]);
+  assert.equal(ruleFor("flock /tmp/lock -c 'npm test'"), "allow");
+});
+
+test("command guard uses each tracer's own value options", () => {
+  expectBlocked([
+    ["strace -n rm -rf /", "filesystem.rm-critical-target"],
+    ["ltrace -A 5 rm -rf /", "filesystem.rm-critical-target"],
+    ["ltrace -S rm -rf /", "filesystem.rm-critical-target"],
+  ]);
+  assert.equal(ruleFor("strace -f -o trace.txt npm test"), "allow");
+});
+
+test("command guard handles brace lists in command position and arguments", () => {
+  expectBlocked([
+    ["{\"rm\",-rf,~}", "shell.unresolved-command-name"],
+    ["{r\\m,-rf,~}", "shell.unresolved-command-name"],
+    ["{,rm} -rf ~", "filesystem.rm-critical-target"],
+    ["{rm,-rf}{,} ~", "filesystem.rm-critical-target"],
+    ["{a..b} x", "shell.unresolved-command-name"],
+    ["rm -rf {,~}", "filesystem.rm-critical-target"],
+  ]);
+  assert.equal(ruleFor("cp src/{a,b}.ts /tmp/"), "allow");
+});
+
+test("command guard checks the body of a named coproc", () => {
+  expectBlocked([
+    ["coproc worker { rm -rf ~; }", "filesystem.rm-critical-target"],
+    ["coproc worker while true; do rm -rf ~; done", "filesystem.rm-critical-target"],
+  ]);
+});
+
+test("command guard treats more tool-path git config keys as launchers", () => {
+  expectBlocked([
+    ["git config man.x.cmd ./helper.sh", "shell.program-launcher-option"],
+    ["git config difftool.x.path ./helper.sh", "shell.program-launcher-option"],
+    ["git config mergetool.x.path ./helper.sh", "shell.program-launcher-option"],
+    ["git config browser.x.path ./helper.sh", "shell.program-launcher-option"],
+  ]);
 });

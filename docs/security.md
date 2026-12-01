@@ -88,7 +88,9 @@ rejects options that make an allowed tool start another program (for example
 `rg --pre` or `git -c core.pager=...`). It parses common shell syntax
 (quoting, redirects, chains, heredocs, substitutions, simple `{a,b}` brace
 lists, and wrappers such as `sudo`, `env`, `xargs` and `sh -c`) and checks the
-commands it finds; a line it cannot parse is blocked. It is a best-effort
+commands it finds. A line it cannot parse is blocked, and so is a program name
+that is quoted, escaped or built from an expansion, because the guard cannot
+tell which program it names. It is a best-effort
 check, not a full shell: it does not evaluate variables, aliases or functions
 defined earlier, nested brace or sequence expansion, or resolve paths, and it
 is not a sandbox. Before arbitrary shell access becomes a public

@@ -39,7 +39,8 @@ type RuleId =
   | "supply-chain.remote-pipe-shell"
   | "shell.program-launcher-option"
   | "shell.excessive-nesting"
-  | "shell.unparsed-command";
+  | "shell.unparsed-command"
+  | "shell.unresolved-command-name";
 
 type RuleInfo = { reason: string; severity: "high" | "critical" };
 
@@ -100,6 +101,11 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "shell.unparsed-command": {
     reason: "The guard could not parse this command, so it cannot check what it would run.",
+    severity: "high",
+  },
+  "shell.unresolved-command-name": {
+    reason:
+      "The program name is quoted, escaped, or built from an expansion, so the guard cannot tell which program would run. Write the program name as a plain word.",
     severity: "high",
   },
 };
@@ -234,7 +240,7 @@ const PATTERN_RULES: Array<{ id: RuleId; matches: (command: string) => boolean }
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "yash"]);
 const FETCHERS = new Set(["curl", "wget"]);
 const SHELL_KEYWORDS = new Set([
-  "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "coproc",
+  "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until",
 ]);
 /** Segments that start with these words do not run their remaining words as a command. */
 const NON_COMMAND_KEYWORDS = new Set(["for", "select", "case", "esac", "in"]);
@@ -254,7 +260,7 @@ const GIT_SAFE_CONFIG_KEY =
 
 /** Git config keys whose value is run as a program (or that pull in other config). */
 const GIT_EXEC_CONFIG_KEY =
-  /^(?:core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant|interactive\.difffilter|core\.alternaterefscommand|trailer\..+\.(?:cmd|command)|gpg\.ssh\.defaultkeycommand)$/;
+  /^(?:core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant|interactive\.difffilter|core\.alternaterefscommand|trailer\..+\.(?:cmd|command)|gpg\.ssh\.defaultkeycommand|man\..+\.(?:cmd|path)|(?:diff|merge)tool\..+\.path|browser\..+\.path)$/;
 
 const SAFE_COMPRESSORS = new Set([
   "gzip", "gunzip", "pigz", "zstd", "unzstd", "pzstd", "xz", "unxz", "pixz", "bzip2", "bunzip2", "pbzip2",
@@ -340,6 +346,26 @@ const TRANSPARENT_WRAPPERS = new Set([
   "flock", "strace", "ltrace",
 ]);
 
+/** Compound commands that can follow `coproc NAME`. */
+const COMPOUND_STARTS = new Set(["{", "while", "until", "if", "for", "select", "case"]);
+
+const STRACE_VALUE_OPTIONS = new Set([
+  "-a", "-b", "-e", "-E", "-I", "-o", "-O", "-p", "-P", "-s", "-S", "-u", "-U", "-X",
+  "--output", "--trace", "--attach", "--user", "--env", "--signal", "--status", "--detach-on",
+]);
+const LTRACE_VALUE_OPTIONS = new Set([
+  "-a", "-A", "-D", "-e", "-F", "-l", "-n", "-o", "-p", "-s", "-u", "-w", "-x", "--align", "--output", "--library", "--indent",
+]);
+
+/**
+ * True when a word in command position names a program the guard can identify:
+ * an unquoted, unescaped word with no expansion, glob, or brace list.
+ */
+function plainCommandWord(raw: string): boolean {
+  if (!/^~?[A-Za-z0-9_.\/+:@%=\[\]!{}-]+$/.test(raw)) return false;
+  return !/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(raw);
+}
+
 /** True when a span can be hidden from the pattern rules: bash and the parser cannot disagree about it. */
 function safeToMask(span: string, kind: "word" | "comment" | "heredoc"): boolean {
   if (span !== span.normalize("NFKC")) return false;
@@ -355,6 +381,8 @@ function shortCluster(options: string[], letter: string): boolean {
 type ArgvResult = {
   names: Set<string>;
   runner?: string;
+  /** Position of the final program's name in the input argv. */
+  runnerIndex?: number;
   textOnly: boolean;
   /** Word positions that a shell runs as its program (a -c string, script file, or eval text). */
   scriptWords?: number[];
@@ -364,6 +392,9 @@ type ArgvResult = {
 
 class Analysis {
   constructor(private readonly source: string) {}
+
+  /** Source text of the arguments of the program currently being checked, when known. */
+  private currentRawArgs: Array<string | undefined> | undefined;
 
   readonly findings = new Set<RuleId>();
   readonly extraTexts: string[] = [];
@@ -390,7 +421,10 @@ class Analysis {
     const names = new Set<string>();
     if (topLevel) {
       for (const [start, end] of script.comments) {
-        if (safeToMask(this.source.slice(start, end), "comment")) this.maskable.push([start, end]);
+        const before = start === 0 ? " " : this.source[start - 1];
+        if (/[ \t\n;&|()<>]/.test(before) && safeToMask(this.source.slice(start, end), "comment")) {
+          this.maskable.push([start, end]);
+        }
       }
     }
     for (const pipeline of script.pipelines) {
@@ -427,6 +461,7 @@ class Analysis {
       }
       this.redirect(redirect);
     }
+    if (command.casePattern) return names;
 
     // Brace expansion turns one word into several; keep a map back to the source word.
     const argv: string[] = [];
@@ -437,7 +472,8 @@ class Analysis {
         wordOf.push(index);
       }
     });
-    const effective = this.argv(argv, depth, command);
+    const raws = argv.map((_, i) => command.words[wordOf[i]].raw);
+    const effective = this.argv(argv, depth, command, raws);
     effective.names.forEach((name) => names.add(name));
 
     // Running the output of a download: `$(curl ...)` as the command, or fed to a shell.
@@ -447,12 +483,16 @@ class Analysis {
     if (effective.readsStdin && redirectFetches) this.add("supply-chain.remote-pipe-shell");
 
     if (!effective.textOnly) this.allTextOnly = false;
-    else if (topLevel) this.markTextOnly(command);
+    else if (topLevel) {
+      // Only the final program's own arguments are plain text; wrapper options are not.
+      const firstArgument = effective.runnerIndex === undefined ? command.words.length : wordOf[effective.runnerIndex] + 1;
+      this.markTextOnly(command, firstArgument);
+    }
     return names;
   }
 
-  private markTextOnly(command: ShellCommand): void {
-    for (const word of command.words.slice(1)) {
+  private markTextOnly(command: ShellCommand, firstArgument: number): void {
+    for (const word of command.words.slice(firstArgument)) {
       if (safeToMask(this.source.slice(word.start, word.end), "word")) this.maskable.push([word.start, word.end]);
     }
     for (const redirect of command.redirects) {
@@ -479,10 +519,12 @@ class Analysis {
     input: string[],
     depth: number,
     command?: ShellCommand,
+    raws?: Array<string | undefined>,
   ): ArgvResult {
     const names = new Set<string>();
     let argv = [...input];
     let textOnly = true;
+    let afterWrapper = false;
 
     for (let guard = 0; guard < 32; guard += 1) {
       // Leading assignments: FOO=bar cmd
@@ -491,8 +533,19 @@ class Analysis {
         argv = argv.slice(1);
       }
       if (!argv.length) return { names, textOnly };
+      const index = input.length - argv.length;
+      const raw = raws?.[index];
+      if (raw !== undefined && !plainCommandWord(raw)) this.add("shell.unresolved-command-name");
+      // A wrapper whose options were misread would leave an option value here.
+      if (afterWrapper && /^(?:-|\d+$)/.test(argv[0])) this.add("shell.unresolved-command-name");
       const name = basename(argv[0]);
-      if (NON_COMMAND_KEYWORDS.has(name)) return { names, textOnly: false };
+      if (NON_COMMAND_KEYWORDS.has(name)) return { names, textOnly };
+      if (name === "coproc") {
+        // coproc [NAME] COMMAND: NAME is only present before a compound command.
+        argv = argv.length > 2 && COMPOUND_STARTS.has(argv[2]) ? argv.slice(2) : argv.slice(1);
+        textOnly = false;
+        continue;
+      }
       if (name === "function") {
         // `function NAME { body; }`: the body follows as its own commands.
         argv = argv.slice(2);
@@ -526,17 +579,20 @@ class Analysis {
         return { names, runner: name, textOnly: false, scriptWords: args.map((_, i) => offset + i), readsStdin: false };
       }
 
+      this.currentRawArgs = raws?.slice(offset);
       const unwrapped = this.unwrap(name, args, depth);
       if (unwrapped === "stop") return { names, runner: name, textOnly: false };
       if (unwrapped) {
         if (!TRANSPARENT_WRAPPERS.has(name)) textOnly = false;
         argv = unwrapped;
+        afterWrapper = true;
         continue;
       }
 
+      this.currentRawArgs = raws?.slice(offset);
       this.programRules(name, args, depth);
       if (!this.isTextOnly(name, args)) textOnly = false;
-      return { names, runner: name, textOnly };
+      return { names, runner: name, runnerIndex: index, textOnly };
     }
     this.add("shell.excessive-nesting");
     return { names, textOnly: false };
@@ -578,12 +634,16 @@ class Analysis {
         return skipOptions(args, new Set(["-f", "--format", "-o", "--output"]));
       case "setsid":
         return skipOptions(args, new Set());
-      case "strace":
+      case "strace": {
+        // strace writes to a pipe when the -o value starts with | or !.
+        args.forEach((arg, i) => {
+          const value = arg === "-o" ? args[i + 1] : longValue(arg, "--output", args, i) ?? (/^-o./.test(arg) ? arg.slice(2) : undefined);
+          if (value !== undefined && /^[|!]/.test(value)) this.nestedScript(value.slice(1), depth + 1);
+        });
+        return skipOptions(args, STRACE_VALUE_OPTIONS);
+      }
       case "ltrace":
-        return skipOptions(
-          args,
-          new Set(["-o", "-e", "-p", "-u", "-s", "-a", "-b", "-E", "-I", "-O", "-P", "-S", "-X", "-U", "-n", "--output", "--trace", "--attach", "--user", "--env"]),
-        );
+        return skipOptions(args, LTRACE_VALUE_OPTIONS);
       case "flock": {
         // flock [options] FILE COMMAND... | flock [options] FILE -c COMMAND | flock [options] FD
         for (let i = 0; i < args.length; i += 1) {
@@ -599,9 +659,10 @@ class Analysis {
           }
           if (arg.startsWith("-")) continue;
           const rest = args.slice(i + 1);
-          const inline = rest.findIndex((value) => value === "-c" || value === "--command" || value.startsWith("--command="));
-          if (inline !== -1) {
-            const value = rest[inline].startsWith("--command=") ? rest[inline].slice(10) : rest[inline + 1];
+          // -c only counts directly after the lock file; anything later belongs to the command.
+          const first = rest[0];
+          if (first === "-c" || first === "--command" || first?.startsWith("--command=")) {
+            const value = first.startsWith("--command=") ? first.slice(10) : rest[1];
             if (value !== undefined) this.nestedScript(value, depth + 1);
             return "stop";
           }
@@ -676,7 +737,8 @@ class Analysis {
           if (["-exec", "-execdir", "-ok", "-okdir"].includes(args[i])) {
             const end = args.findIndex((arg, j) => j > i && (arg === ";" || arg === "+"));
             const inner = args.slice(i + 1, end === -1 ? undefined : end);
-            this.argv(inner, depth + 1);
+            const rawArgs = this.currentRawArgs;
+            this.argv(inner, depth + 1, undefined, rawArgs?.slice(i + 1, end === -1 ? undefined : end));
             this.allTextOnly = false;
             i = end === -1 ? args.length : end;
           }

@@ -9,6 +9,8 @@
 export type ShellWord = {
   /** The word after quote removal. Expansions such as $HOME or $(...) are kept as written. */
   value: string;
+  /** The word exactly as written in the source. */
+  raw: string;
   start: number;
   end: number;
   /** Command substitutions and process substitutions found inside the word. */
@@ -29,7 +31,12 @@ export type ShellRedirect = {
   };
 };
 
-export type ShellCommand = { words: ShellWord[]; redirects: ShellRedirect[] };
+export type ShellCommand = {
+  words: ShellWord[];
+  redirects: ShellRedirect[];
+  /** Words of a `case` pattern (`a|b)`); they are matched, not run. */
+  casePattern?: boolean;
+};
 export type ShellPipeline = { commands: ShellCommand[] };
 export type ShellScript = {
   pipelines: ShellPipeline[];
@@ -43,6 +50,34 @@ export const MAX_SHELL_NESTING = 12;
 
 const WORD_BREAK = new Set([" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"]);
 const REDIRECT_OPS = ["<<<", "<<-", "&>>", "<<", "<>", "<&", ">>", ">|", ">&", "&>", "<", ">"];
+
+/** Words that can come before `case` at the start of a command. */
+const CASE_PREFIX_WORDS = new Set(["!", "{", "then", "do", "else", "elif", "if", "while", "until", "time", "-p"]);
+
+const MAX_BRACE_WORDS = 64;
+
+/** Expands comma brace groups (`a{b,c}d`, several groups) the way bash does, dropping empty results. */
+function expandBraces(value: string): string[] {
+  let words = [value];
+  for (let round = 0; round < 8; round += 1) {
+    const next: string[] = [];
+    let changed = false;
+    for (const word of words) {
+      const group = /\{([^{}]*,[^{}]*)\}/.exec(word);
+      if (!group) {
+        next.push(word);
+        continue;
+      }
+      changed = true;
+      const before = word.slice(0, group.index);
+      const after = word.slice(group.index + group[0].length);
+      for (const item of group[1].split(",")) next.push(`${before}${item}${after}`);
+    }
+    words = next.slice(0, MAX_BRACE_WORDS);
+    if (!changed) break;
+  }
+  return words.filter((word) => word !== "");
+}
 
 type PendingHeredoc = { delimiter: string; stripTabs: boolean; quoted: boolean; redirect: ShellRedirect };
 
@@ -71,7 +106,8 @@ class Parser {
     const src = this.src;
     while (this.pos < src.length) {
       const c = src[this.pos];
-      if (c === " " || c === "\t" || c === "\r") {
+      // Only space and tab are blanks; bash reads a carriage return as an ordinary character.
+      if (c === " " || c === "\t") {
         this.pos += 1;
       } else if (this.startsWith("\\\n") || this.startsWith("\\\r\n")) {
         // Line continuation.
@@ -87,7 +123,9 @@ class Parser {
       } else if (c === ")") {
         this.pos += 1;
         if (this.caseStack.length && this.caseStack[this.caseStack.length - 1] === this.parenDepth) {
-          // End of a case pattern such as `a)`.
+          // End of a case pattern such as `a)` or `a|b)`.
+          this.endCommand();
+          for (const patternCommand of this.commands) patternCommand.casePattern = true;
           this.endPipeline();
           continue;
         }
@@ -117,7 +155,8 @@ class Parser {
       } else {
         const word = this.readWord();
         this.words.push(word);
-        if (this.words.length === 1 && this.redirects.length === 0) this.trackCase(word);
+        const leading = this.words.slice(0, -1);
+        if (this.redirects.length === 0 && leading.every((w) => CASE_PREFIX_WORDS.has(w.raw))) this.trackCase(word);
       }
     }
     if (untilParen) throw new ShellParseError("unterminated substitution");
@@ -127,7 +166,7 @@ class Parser {
   }
 
   private trackCase(word: ShellWord): void {
-    const raw = this.src.slice(word.start - this.base, word.end - this.base);
+    const raw = word.raw;
     if (raw === "case") this.caseStack.push(this.parenDepth);
     else if (raw === "esac" && this.caseStack.length) this.caseStack.pop();
   }
@@ -274,9 +313,14 @@ class Parser {
         this.pos += 1;
       }
     }
-    const word: ShellWord = { value, start: this.base + start, end: this.base + this.pos, substitutions };
-    const brace = plain ? /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/.exec(value) : null;
-    if (brace) word.braceExpansion = brace[2].split(",").map((item) => `${brace[1]}${item}${brace[3]}`);
+    const word: ShellWord = {
+      value,
+      raw: src.slice(start, this.pos),
+      start: this.base + start,
+      end: this.base + this.pos,
+      substitutions,
+    };
+    if (plain && /\{[^{}]*,[^{}]*\}/.test(value)) word.braceExpansion = expandBraces(value);
     return word;
   }
 
@@ -429,13 +473,12 @@ class Parser {
   private isArithmetic(): boolean {
     const src = this.src;
     let depth = 0;
-    let innerClose = -1;
     for (let cursor = this.pos + 1; cursor < src.length; cursor += 1) {
       if (src[cursor] === "(") depth += 1;
       else if (src[cursor] === ")") {
         depth -= 1;
-        if (depth === 1) innerClose = cursor;
-        if (depth === 0) return innerClose === cursor - 1;
+        // The first time the depth falls back to 1 must be the first half of `))`.
+        if (depth === 1) return src[cursor + 1] === ")";
       }
     }
     return false;
