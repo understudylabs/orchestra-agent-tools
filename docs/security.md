@@ -85,10 +85,13 @@ aliases), the runtime applies a small app-owned command guard:
 The guard covers high-confidence destructive filesystem, disk, process, Git,
 database, infrastructure, cloud-delete, and remote-script-pipe patterns, and
 rejects options that make an allowed tool start another program (for example
-`rg --pre` or `git -c core.pager=...`). It parses shell syntax (quoting,
-redirects, chains, heredocs, substitutions, common wrappers such as `sudo`,
-`env`, `xargs` and `sh -c`) so its rules see each command the shell would run,
-but it does not evaluate variables or resolve paths and is not a sandbox. Before arbitrary shell access becomes a public
+`rg --pre` or `git -c core.pager=...`). It parses common shell syntax
+(quoting, redirects, chains, heredocs, substitutions, simple `{a,b}` brace
+lists, and wrappers such as `sudo`, `env`, `xargs` and `sh -c`) and checks the
+commands it finds; a line it cannot parse is blocked. It is a best-effort
+check, not a full shell: it does not evaluate variables, aliases or functions
+defined earlier, nested brace or sequence expansion, or resolve paths, and it
+is not a sandbox. Before arbitrary shell access becomes a public
 feature, add an explicit consent flow bound to the exact command hash, a scoped
 working directory, environment filtering, execution timeouts, and output caps.
 

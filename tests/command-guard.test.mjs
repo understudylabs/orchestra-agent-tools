@@ -247,3 +247,78 @@ test("command guard only trusts compressors named without a path", () => {
 test("command guard returns a decision for unusual escapes", () => {
   assert.equal(ruleFor("printf '%s' $'\\UFFFFFFFF'"), "allow");
 });
+
+test("command guard parses the raw text and normalizes only for pattern rules", () => {
+  expectBlocked([
+    ["echo ＇; rm -rf ~ ＇", "filesystem.rm-critical-target"],
+    ["echo hi ＃; rm -rf ~", "filesystem.rm-critical-target"],
+  ]);
+});
+
+test("command guard reads $(( as arithmetic only when it closes with ))", () => {
+  expectBlocked([["echo $((rm -rf ~); rm -rf ~)", "filesystem.rm-critical-target"]]);
+  assert.equal(ruleFor("echo $((1 + 2))"), "allow");
+  assert.equal(ruleFor("echo $(( (1 + 2) * 3 ))"), "allow");
+});
+
+test("command guard reads case patterns inside command substitutions", () => {
+  expectBlocked([["echo \"$(case x in a) rm -rf ~;; esac)\"", "filesystem.rm-critical-target"]]);
+});
+
+test("command guard checks the body of a function definition", () => {
+  expectBlocked([["function echo { rm -rf ~; }; echo", "filesystem.rm-critical-target"]]);
+});
+
+test("command guard only hides plain words and simple quoted strings from pattern rules", () => {
+  assert.equal(ruleFor("rg -n \"rm -rf\" src"), "allow");
+  assert.equal(ruleFor("rg -n 'rm -rf' src"), "allow");
+  expectBlocked([["echo \"rm -rf ~ $HOME\"", "filesystem.rm-critical-target"]]);
+});
+
+test("command guard does not allow a command it cannot parse", () => {
+  expectBlocked([
+    ["ls\necho '", "shell.unparsed-command"],
+    ["bash -c \"echo '\"", "shell.unparsed-command"],
+  ]);
+});
+
+test("command guard checks the -c program when -s is also given", () => {
+  expectBlocked([["bash -sc \"git -c core.pager=x log\"", "shell.program-launcher-option"]]);
+});
+
+test("command guard reads git config keys after value-taking options", () => {
+  expectBlocked([
+    ["git config --file .git/config core.fsmonitor ./helper.sh", "shell.program-launcher-option"],
+    ["git config -f .git/config core.pager ./helper.sh", "shell.program-launcher-option"],
+    ["git config --type bool core.fsmonitor ./helper.sh", "shell.program-launcher-option"],
+  ]);
+  assert.equal(ruleFor("git config --file .gitmodules submodule.x.url https://example.test/x"), "allow");
+});
+
+test("command guard treats more program-running git config keys as launchers", () => {
+  expectBlocked([
+    ["git config interactive.diffFilter ./helper.sh", "shell.program-launcher-option"],
+    ["git config core.alternateRefsCommand ./helper.sh", "shell.program-launcher-option"],
+    ["git config trailer.sign.cmd ./helper.sh", "shell.program-launcher-option"],
+    ["git config submodule.x.update '!./helper.sh'", "shell.program-launcher-option"],
+  ]);
+  assert.equal(ruleFor("git config submodule.x.update rebase"), "allow");
+});
+
+test("command guard unwraps more wrapper programs", () => {
+  expectBlocked([
+    ["sudo --user root 'rm' -rf /", "filesystem.rm-critical-target"],
+    ["time -p 'rm' -rf /", "filesystem.rm-critical-target"],
+    ["flock /tmp/lock 'rm' -rf /", "filesystem.rm-critical-target"],
+    ["flock /tmp/lock -c \"'rm' -rf /\"", "filesystem.rm-critical-target"],
+    ["setsid 'rm' -rf /", "filesystem.rm-critical-target"],
+    ["strace -f -o trace.txt 'rm' -rf /", "filesystem.rm-critical-target"],
+  ]);
+  assert.equal(ruleFor("time npm test"), "allow");
+  assert.equal(ruleFor("flock /tmp/lock npm run build"), "allow");
+});
+
+test("command guard expands simple brace lists", () => {
+  expectBlocked([["{rm,-rf,~}", "filesystem.rm-critical-target"]]);
+  assert.equal(ruleFor("mkdir -p src/{a,b}"), "allow");
+});

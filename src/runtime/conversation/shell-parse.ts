@@ -13,6 +13,8 @@ export type ShellWord = {
   end: number;
   /** Command substitutions and process substitutions found inside the word. */
   substitutions: ShellScript[];
+  /** For an unquoted word with one comma brace group (a{b,c}d), the words bash expands it into. */
+  braceExpansion?: string[];
 };
 
 export type ShellRedirect = {
@@ -47,6 +49,8 @@ type PendingHeredoc = { delimiter: string; stripTabs: boolean; quoted: boolean; 
 class Parser {
   private pos = 0;
   private parenDepth = 0;
+  /** Paren depth at each open `case`, so `pattern)` is not read as a closing paren. */
+  private readonly caseStack: number[] = [];
   private pendingHeredocs: PendingHeredoc[] = [];
   private readonly pipelines: ShellPipeline[] = [];
   private readonly comments: Array<[number, number]> = [];
@@ -69,6 +73,9 @@ class Parser {
       const c = src[this.pos];
       if (c === " " || c === "\t" || c === "\r") {
         this.pos += 1;
+      } else if (this.startsWith("\\\n") || this.startsWith("\\\r\n")) {
+        // Line continuation.
+        this.pos += src[this.pos + 1] === "\r" ? 3 : 2;
       } else if (c === "\n") {
         this.endPipeline();
         this.pos += 1;
@@ -79,6 +86,11 @@ class Parser {
         this.comments.push([this.base + start, this.base + this.pos]);
       } else if (c === ")") {
         this.pos += 1;
+        if (this.caseStack.length && this.caseStack[this.caseStack.length - 1] === this.parenDepth) {
+          // End of a case pattern such as `a)`.
+          this.endPipeline();
+          continue;
+        }
         if (this.parenDepth === 0 && untilParen) {
           this.endPipeline();
           return { script: this.finish(), end: this.pos };
@@ -103,13 +115,21 @@ class Parser {
         this.pos += 1;
         this.endPipeline();
       } else {
-        this.words.push(this.readWord());
+        const word = this.readWord();
+        this.words.push(word);
+        if (this.words.length === 1 && this.redirects.length === 0) this.trackCase(word);
       }
     }
     if (untilParen) throw new ShellParseError("unterminated substitution");
     if (this.pendingHeredocs.length) this.readHeredocBodies();
     this.endPipeline();
     return { script: this.finish(), end: this.pos };
+  }
+
+  private trackCase(word: ShellWord): void {
+    const raw = this.src.slice(word.start - this.base, word.end - this.base);
+    if (raw === "case") this.caseStack.push(this.parenDepth);
+    else if (raw === "esac" && this.caseStack.length) this.caseStack.pop();
   }
 
   private finish(): ShellScript {
@@ -206,10 +226,18 @@ class Parser {
     const src = this.src;
     const start = this.pos;
     let value = "";
+    let plain = true;
     const substitutions: ShellScript[] = [];
     while (this.pos < src.length) {
       const c = src[this.pos];
+      if (c !== "\\" && c !== "'" && c !== "\"" && c !== "$" && c !== "`" && !WORD_BREAK.has(c)) {
+        value += c;
+        this.pos += 1;
+        continue;
+      }
+      if (!WORD_BREAK.has(c)) plain = false;
       if ((c === "<" || c === ">") && src[this.pos + 1] === "(") {
+        plain = false;
         const inner = this.readNested(this.pos + 2);
         substitutions.push(inner.script);
         value += src.slice(this.pos, inner.end);
@@ -218,7 +246,16 @@ class Parser {
       }
       if (WORD_BREAK.has(c)) break;
       if (c === "\\") {
-        if (this.pos + 1 < src.length) value += src[this.pos + 1];
+        const next = src[this.pos + 1];
+        if (next === "\n") {
+          this.pos += 2;
+          continue;
+        }
+        if (next === "\r" && src[this.pos + 2] === "\n") {
+          this.pos += 3;
+          continue;
+        }
+        if (next !== undefined) value += next;
         this.pos += 2;
       } else if (c === "'") {
         const close = src.indexOf("'", this.pos + 1);
@@ -237,7 +274,10 @@ class Parser {
         this.pos += 1;
       }
     }
-    return { value, start: this.base + start, end: this.base + this.pos, substitutions };
+    const word: ShellWord = { value, start: this.base + start, end: this.base + this.pos, substitutions };
+    const brace = plain ? /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/.exec(value) : null;
+    if (brace) word.braceExpansion = brace[2].split(",").map((item) => `${brace[1]}${item}${brace[3]}`);
+    return word;
   }
 
   private readAnsiC(): string {
@@ -328,7 +368,7 @@ class Parser {
       this.pos = cursor + 1;
       return src.slice(start, this.pos);
     }
-    if (src.startsWith("$((", this.pos)) {
+    if (src.startsWith("$((", this.pos) && this.isArithmetic()) {
       let depth = 0;
       let cursor = this.pos + 1;
       for (; cursor < src.length; cursor += 1) {
@@ -338,7 +378,6 @@ class Parser {
           if (depth === 0) break;
         }
       }
-      if (cursor >= src.length) throw new ShellParseError("unterminated arithmetic");
       // Arithmetic can itself contain command substitutions.
       substitutions.push(...expansionsIn(src.slice(this.pos + 3, cursor - 1), this.base + this.pos + 3, this.depth));
       this.pos = cursor + 1;
@@ -381,6 +420,25 @@ class Parser {
     }
     this.pos += 1;
     return "$";
+  }
+
+  /**
+   * `$((` starts arithmetic only when the matching close is `))`. Otherwise
+   * it is a command substitution whose first command is a subshell.
+   */
+  private isArithmetic(): boolean {
+    const src = this.src;
+    let depth = 0;
+    let innerClose = -1;
+    for (let cursor = this.pos + 1; cursor < src.length; cursor += 1) {
+      if (src[cursor] === "(") depth += 1;
+      else if (src[cursor] === ")") {
+        depth -= 1;
+        if (depth === 1) innerClose = cursor;
+        if (depth === 0) return innerClose === cursor - 1;
+      }
+    }
+    return false;
   }
 
   /** Scans the whole input as double-quote-like text and returns its substitutions. */

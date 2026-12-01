@@ -38,7 +38,8 @@ type RuleId =
   | "cloud.bulk-delete"
   | "supply-chain.remote-pipe-shell"
   | "shell.program-launcher-option"
-  | "shell.excessive-nesting";
+  | "shell.excessive-nesting"
+  | "shell.unparsed-command";
 
 type RuleInfo = { reason: string; severity: "high" | "critical" };
 
@@ -97,11 +98,20 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
     reason: "This command nests shells or substitutions too deeply for the guard to review.",
     severity: "high",
   },
+  "shell.unparsed-command": {
+    reason: "The guard could not parse this command, so it cannot check what it would run.",
+    severity: "high",
+  },
 };
 
 const RULE_ORDER = Object.keys(RULE_INFO) as RuleId[];
 
-function executableText(command: string): string {
+/**
+ * Text the pattern rules see. Normalization is for pattern matching only:
+ * the parser reads the raw text, because bash treats look-alike characters
+ * (fullwidth quotes, Unicode dashes) as ordinary letters.
+ */
+function patternText(command: string): string {
   return command
     .normalize("NFKC")
     .replace(/\\\r?\n/g, "")
@@ -224,10 +234,10 @@ const PATTERN_RULES: Array<{ id: RuleId; matches: (command: string) => boolean }
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "yash"]);
 const FETCHERS = new Set(["curl", "wget"]);
 const SHELL_KEYWORDS = new Set([
-  "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "time", "coproc",
+  "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "coproc",
 ]);
 /** Segments that start with these words do not run their remaining words as a command. */
-const NON_COMMAND_KEYWORDS = new Set(["for", "select", "case", "esac", "function", "in"]);
+const NON_COMMAND_KEYWORDS = new Set(["for", "select", "case", "esac", "in"]);
 
 /** Environment variables whose value is a command line that a later program runs. */
 const COMMAND_ENV_VARS = new Set([
@@ -244,7 +254,7 @@ const GIT_SAFE_CONFIG_KEY =
 
 /** Git config keys whose value is run as a program (or that pull in other config). */
 const GIT_EXEC_CONFIG_KEY =
-  /^(?:core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant)$/;
+  /^(?:core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant|interactive\.difffilter|core\.alternaterefscommand|trailer\..+\.(?:cmd|command)|gpg\.ssh\.defaultkeycommand)$/;
 
 const SAFE_COMPRESSORS = new Set([
   "gzip", "gunzip", "pigz", "zstd", "unzstd", "pzstd", "xz", "unxz", "pixz", "bzip2", "bunzip2", "pbzip2",
@@ -325,7 +335,18 @@ const RG_VALUE_OPTIONS = new Set([
 const GIT_GREP_VALUE_OPTIONS = new Set(["-e", "-f", "-A", "-B", "-C", "-m", "--max-count", "--max-depth", "--threads"]);
 
 /** Wrappers that only change how a program runs (privileges, environment, limits), not what it runs. */
-const TRANSPARENT_WRAPPERS = new Set(["command", "builtin", "exec", "nohup", "nice", "timeout", "stdbuf", "ionice", "sudo", "doas", "env"]);
+const TRANSPARENT_WRAPPERS = new Set([
+  "command", "builtin", "exec", "nohup", "nice", "timeout", "stdbuf", "ionice", "sudo", "doas", "env", "time", "setsid",
+  "flock", "strace", "ltrace",
+]);
+
+/** True when a span can be hidden from the pattern rules: bash and the parser cannot disagree about it. */
+function safeToMask(span: string, kind: "word" | "comment" | "heredoc"): boolean {
+  if (span !== span.normalize("NFKC")) return false;
+  if (kind !== "word") return true;
+  // A bare word with no shell metacharacters, or one fully single- or double-quoted string that cannot expand.
+  return /^[^\s;|&$(){}<>`'"\\]+$/.test(span) || /^'[^'\n]*'$/.test(span) || /^"[^"$`\\\n]*"$/.test(span);
+}
 
 function shortCluster(options: string[], letter: string): boolean {
   return options.some((option) => /^-[A-Za-z0-9]+$/.test(option) && option.slice(1).includes(letter));
@@ -342,6 +363,8 @@ type ArgvResult = {
 };
 
 class Analysis {
+  constructor(private readonly source: string) {}
+
   readonly findings = new Set<RuleId>();
   readonly extraTexts: string[] = [];
   allTextOnly = true;
@@ -359,13 +382,17 @@ class Analysis {
     try {
       this.script(parseShell(text, 0, depth), depth, false);
     } catch (error) {
-      if (error instanceof ShellParseError && /nesting/.test(error.message)) this.add("shell.excessive-nesting");
+      this.add(parseFailureRule(error));
     }
   }
 
   script(script: ShellScript, depth: number, topLevel: boolean): Set<string> {
     const names = new Set<string>();
-    if (topLevel) this.maskable.push(...script.comments);
+    if (topLevel) {
+      for (const [start, end] of script.comments) {
+        if (safeToMask(this.source.slice(start, end), "comment")) this.maskable.push([start, end]);
+      }
+    }
     for (const pipeline of script.pipelines) {
       const pipelineNames = pipeline.commands.map((command) => this.command(command, depth, topLevel));
       pipelineNames.forEach((set) => set.forEach((name) => names.add(name)));
@@ -401,14 +428,22 @@ class Analysis {
       this.redirect(redirect);
     }
 
-    const argv = command.words.map((word) => word.value);
+    // Brace expansion turns one word into several; keep a map back to the source word.
+    const argv: string[] = [];
+    const wordOf: number[] = [];
+    command.words.forEach((word, index) => {
+      for (const value of word.braceExpansion ?? [word.value]) {
+        argv.push(value);
+        wordOf.push(index);
+      }
+    });
     const effective = this.argv(argv, depth, command);
     effective.names.forEach((name) => names.add(name));
 
     // Running the output of a download: `$(curl ...)` as the command, or fed to a shell.
     const commandWord = command.words.findIndex((word) => !isAssignment(word.value));
     if (commandWord !== -1 && wordFetches[commandWord]) this.add("supply-chain.remote-pipe-shell");
-    if ((effective.scriptWords ?? []).some((index) => wordFetches[index])) this.add("supply-chain.remote-pipe-shell");
+    if ((effective.scriptWords ?? []).some((index) => wordFetches[wordOf[index]])) this.add("supply-chain.remote-pipe-shell");
     if (effective.readsStdin && redirectFetches) this.add("supply-chain.remote-pipe-shell");
 
     if (!effective.textOnly) this.allTextOnly = false;
@@ -417,9 +452,14 @@ class Analysis {
   }
 
   private markTextOnly(command: ShellCommand): void {
-    command.words.slice(1).forEach((word) => this.maskable.push([word.start, word.end]));
+    for (const word of command.words.slice(1)) {
+      if (safeToMask(this.source.slice(word.start, word.end), "word")) this.maskable.push([word.start, word.end]);
+    }
     for (const redirect of command.redirects) {
-      if (redirect.heredoc) this.maskable.push([redirect.heredoc.start, redirect.heredoc.end]);
+      const heredoc = redirect.heredoc;
+      if (heredoc?.quoted && safeToMask(this.source.slice(heredoc.start, heredoc.end), "heredoc")) {
+        this.maskable.push([heredoc.start, heredoc.end]);
+      }
     }
   }
 
@@ -452,7 +492,13 @@ class Analysis {
       }
       if (!argv.length) return { names, textOnly };
       const name = basename(argv[0]);
-      if (NON_COMMAND_KEYWORDS.has(name)) return { names, textOnly };
+      if (NON_COMMAND_KEYWORDS.has(name)) return { names, textOnly: false };
+      if (name === "function") {
+        // `function NAME { body; }`: the body follows as its own commands.
+        argv = argv.slice(2);
+        textOnly = false;
+        continue;
+      }
       if (SHELL_KEYWORDS.has(name)) {
         argv = argv.slice(1);
         continue;
@@ -521,7 +567,48 @@ class Analysis {
     switch (name) {
       case "sudo":
       case "doas":
-        return skipOptions(args, new Set(["-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U", "-D", "-R"]));
+        return skipOptions(
+          args,
+          new Set([
+            "-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt",
+            "--role", "--type", "--close-from", "--chdir", "--chroot", "--login-class", "--other-user", "--command-timeout",
+          ]),
+        );
+      case "time":
+        return skipOptions(args, new Set(["-f", "--format", "-o", "--output"]));
+      case "setsid":
+        return skipOptions(args, new Set());
+      case "strace":
+      case "ltrace":
+        return skipOptions(
+          args,
+          new Set(["-o", "-e", "-p", "-u", "-s", "-a", "-b", "-E", "-I", "-O", "-P", "-S", "-X", "-U", "-n", "--output", "--trace", "--attach", "--user", "--env"]),
+        );
+      case "flock": {
+        // flock [options] FILE COMMAND... | flock [options] FILE -c COMMAND | flock [options] FD
+        for (let i = 0; i < args.length; i += 1) {
+          const arg = args[i];
+          const command = arg === "-c" ? args[i + 1] : longValue(arg, "--command", args, i);
+          if (command !== undefined) {
+            this.nestedScript(command, depth + 1);
+            return "stop";
+          }
+          if (["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"].includes(arg)) {
+            i += 1;
+            continue;
+          }
+          if (arg.startsWith("-")) continue;
+          const rest = args.slice(i + 1);
+          const inline = rest.findIndex((value) => value === "-c" || value === "--command" || value.startsWith("--command="));
+          if (inline !== -1) {
+            const value = rest[inline].startsWith("--command=") ? rest[inline].slice(10) : rest[inline + 1];
+            if (value !== undefined) this.nestedScript(value, depth + 1);
+            return "stop";
+          }
+          return rest;
+        }
+        return "stop";
+      }
       case "env": {
         const rest: string[] = [];
         for (let i = 0; i < args.length; i += 1) {
@@ -644,7 +731,7 @@ class Analysis {
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i];
       if (arg === "--") {
-        if (!fromStdin && i + 1 < args.length) scriptIndex = i + 1;
+        if ((wantsScript || !fromStdin) && i + 1 < args.length) scriptIndex = i + 1;
         break;
       }
       if (["-o", "+o", "--rcfile", "--init-file", "-O", "+O"].includes(arg)) {
@@ -657,7 +744,8 @@ class Analysis {
         continue;
       }
       if (arg.startsWith("--")) continue;
-      if (!fromStdin) scriptIndex = i;
+      // With -c the first operand is the program, even when -s is also given.
+      if (wantsScript || !fromStdin) scriptIndex = i;
       break;
     }
     if (wantsScript && scriptIndex !== undefined) {
@@ -854,9 +942,17 @@ class Analysis {
         }
         break;
       case "config": {
-        const positional = operands.filter((operand) => !["set", "add", "replace-all"].includes(operand));
+        const positional = operandsAfterValues(rest, GIT_CONFIG_VALUE_OPTIONS).filter(
+          (operand) => !["set", "add", "replace-all"].includes(operand),
+        );
         const unsetting = options.some((option) => /^--(?:unset|unset-all|get|get-all|get-regexp|list|remove-section)/.test(option));
-        if (!unsetting && positional.length >= 2 && GIT_EXEC_CONFIG_KEY.test(positional[0].toLowerCase())) {
+        const key = positional[0]?.toLowerCase() ?? "";
+        const value = positional[1] ?? "";
+        if (
+          !unsetting &&
+          positional.length >= 2 &&
+          (GIT_EXEC_CONFIG_KEY.test(key) || (/^submodule\..+\.update$/.test(key) && value.startsWith("!")))
+        ) {
           this.add("shell.program-launcher-option");
         }
         break;
@@ -891,6 +987,30 @@ class Analysis {
         break;
     }
   }
+}
+
+const GIT_CONFIG_VALUE_OPTIONS = new Set(["-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value"]);
+
+/** Operands of a command, skipping the values of value-taking options. */
+function operandsAfterValues(args: string[], takesValue: Set<string>): string[] {
+  const operands: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") {
+      operands.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith("-") && arg !== "-") {
+      if (takesValue.has(arg)) i += 1;
+      continue;
+    }
+    operands.push(arg);
+  }
+  return operands;
+}
+
+function parseFailureRule(error: unknown): RuleId {
+  return error instanceof ShellParseError && /nesting/.test(error.message) ? "shell.excessive-nesting" : "shell.unparsed-command";
 }
 
 function skipOptions(args: string[], takesValue: Set<string>): string[] {
@@ -954,21 +1074,21 @@ function pickRule(findings: Set<RuleId>): RuleId | undefined {
   return ordered.find((id) => RULE_INFO[id].severity === "critical") ?? ordered[0];
 }
 
-/** Checks a normalized command line and returns every rule it matches. */
+/** Checks a raw command line and returns every rule it matches. */
 function findRules(command: string): Set<RuleId> {
-  const analysis = new Analysis();
+  const analysis = new Analysis(command);
   let parsed = false;
   try {
     analysis.script(parseShell(command), 0, true);
     parsed = true;
   } catch (error) {
-    // Any parse problem falls back to the pattern rules over the full text.
-    if (error instanceof ShellParseError && /nesting/.test(error.message)) analysis.add("shell.excessive-nesting");
+    // A line the guard cannot parse is not allowed: bash may still run the part before the error.
+    analysis.add(parseFailureRule(error));
   }
   // Pattern rules always run. Plain-text arguments are hidden from them only
   // when the whole line parsed and every command in it is text-only.
-  const patternText = parsed && analysis.allTextOnly ? maskSpans(command, analysis.maskable) : command;
-  for (const text of [patternText, ...analysis.extraTexts]) {
+  const visible = parsed && analysis.allTextOnly ? maskSpans(command, analysis.maskable) : command;
+  for (const text of [visible, ...analysis.extraTexts].map(patternText)) {
     for (const rule of PATTERN_RULES) if (rule.matches(text)) analysis.add(rule.id);
   }
   return analysis.findings;
@@ -998,7 +1118,7 @@ export function classifyShellToolCall(toolName: string, input: unknown): Command
       severity: "high",
     };
   }
-  const match = pickRule(findRules(executableText(raw)));
+  const match = pickRule(findRules(raw.trim()));
   if (!match) return { decision: "allow" };
   const info = RULE_INFO[match];
   return { decision: "block", rule_id: match, reason: info.reason, severity: info.severity };
