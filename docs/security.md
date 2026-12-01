@@ -83,8 +83,12 @@ aliases), the runtime applies a small app-owned command guard:
   allowed.
 
 The guard covers high-confidence destructive filesystem, disk, process, Git,
-database, infrastructure, cloud-delete, and remote-script-pipe patterns. It is
-not a shell parser or a sandbox. Before arbitrary shell access becomes a public
+database, infrastructure, cloud-delete, and remote-script-pipe patterns, and
+rejects options that make an allowed tool start another program (for example
+`rg --pre` or `git -c core.pager=...`). It parses shell syntax (quoting,
+redirects, chains, heredocs, substitutions, common wrappers such as `sudo`,
+`env`, `xargs` and `sh -c`) so its rules see each command the shell would run,
+but it does not evaluate variables or resolve paths and is not a sandbox. Before arbitrary shell access becomes a public
 feature, add an explicit consent flow bound to the exact command hash, a scoped
 working directory, environment filtering, execution timeouts, and output caps.
 

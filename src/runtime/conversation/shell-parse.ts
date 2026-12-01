@@ -154,7 +154,8 @@ class Parser {
         redirect,
       });
     } else {
-      if (this.pos >= src.length || WORD_BREAK.has(src[this.pos])) {
+      const procSub = this.startsWith("<(") || this.startsWith(">(");
+      if (this.pos >= src.length || (WORD_BREAK.has(src[this.pos]) && !procSub)) {
         throw new ShellParseError("redirect without target");
       }
       redirect.target = this.readWord();
@@ -264,7 +265,8 @@ class Parser {
         this.pos += 2 + hex.length;
       } else if (next === "u" || next === "U") {
         const hex = new RegExp(`^[0-9a-fA-F]{1,${next === "u" ? 4 : 8}}`).exec(src.slice(this.pos + 2))?.[0] ?? "";
-        out += hex ? String.fromCodePoint(parseInt(hex, 16)) : `\\${next}`;
+        const codePoint = hex ? parseInt(hex, 16) : -1;
+        out += codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : `\\${next}${hex}`;
         this.pos += 2 + hex.length;
       } else if (/[0-7]/.test(next)) {
         const oct = /^[0-7]{1,3}/.exec(src.slice(this.pos + 1))?.[0] ?? "";

@@ -166,7 +166,7 @@ const PATTERN_RULES: Array<{ id: RuleId; matches: (command: string) => boolean }
     matches: (command) =>
       /\b(?:mkfs(?:\.[A-Za-z0-9_+-]+)?|wipefs)\b/i.test(command) ||
       /\bdiskutil\s+(?:eraseDisk|zeroDisk|secureErase)\b/i.test(command) ||
-      /\bdd\b[^;&|\n]*\bof\s*=\s*\/dev\//i.test(command),
+      /\bdd\b[^;&|\n]*\bof\s*=\s*\/dev\/(?!(?:null|zero|stdout|stderr|shm\/)\b)/i.test(command),
   },
   {
     id: "process.mass-kill",
@@ -251,7 +251,7 @@ const SAFE_COMPRESSORS = new Set([
   "lz4", "lzip", "lzma", "brotli", "zcat", "compress", "uncompress",
 ]);
 
-const SAFE_DEVICE = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty\w*|fd\/\d+|random|urandom|ptmx|pts\/\d+|console|(?:tcp|udp)\/.*)$/;
+const SAFE_DEVICE = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty\w*|fd\/\d+|random|urandom|ptmx|pts\/\d+|console|shm\/.*|(?:tcp|udp)\/.*)$/;
 
 /**
  * Commands that only read or print text and cannot run any program named in
@@ -284,7 +284,8 @@ function longValue(arg: string, name: string, args: string[], index: number): st
 function compressorIsPlain(value: string | undefined): boolean {
   if (value === undefined) return false;
   const words = value.trim().split(/\s+/);
-  return SAFE_COMPRESSORS.has(basename(words[0] ?? "")) && words.slice(1).every((word) => /^-[A-Za-z0-9=]+$/.test(word));
+  // A bare name resolved from PATH only; an explicit path could be any program.
+  return SAFE_COMPRESSORS.has(words[0] ?? "") && words.slice(1).every((word) => /^-[A-Za-z0-9=]+$/.test(word));
 }
 
 /** Separates option-like words from operands, honouring `--`. */
@@ -300,9 +301,45 @@ function splitOptions(args: string[]): { options: string[]; operands: string[] }
   return { options, operands };
 }
 
+/** Returns option words that are not the value of a preceding value-taking option. */
+function optionsOutsideValues(args: string[], takesValue: Set<string>): string[] {
+  const options: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (!arg.startsWith("-") || arg === "-") continue;
+    options.push(arg);
+    if (takesValue.has(arg)) i += 1;
+  }
+  return options;
+}
+
+const RG_VALUE_OPTIONS = new Set([
+  "-e", "--regexp", "-f", "--file", "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-m", "--max-count",
+  "-A", "--after-context", "-B", "--before-context", "-C", "--context", "-M", "--max-columns", "-j", "--threads",
+  "-E", "--encoding", "-r", "--replace", "--type-add", "--type-clear", "--sort", "--sortr", "-d", "--max-depth",
+  "--max-filesize", "--path-separator", "--ignore-file", "--colors", "--color", "--context-separator",
+  "--field-match-separator", "--field-context-separator", "--pre-glob", "--engine", "--dfa-size-limit",
+  "--regex-size-limit",
+]);
+const GIT_GREP_VALUE_OPTIONS = new Set(["-e", "-f", "-A", "-B", "-C", "-m", "--max-count", "--max-depth", "--threads"]);
+
+/** Wrappers that only change how a program runs (privileges, environment, limits), not what it runs. */
+const TRANSPARENT_WRAPPERS = new Set(["command", "builtin", "exec", "nohup", "nice", "timeout", "stdbuf", "ionice", "sudo", "doas", "env"]);
+
 function shortCluster(options: string[], letter: string): boolean {
   return options.some((option) => /^-[A-Za-z0-9]+$/.test(option) && option.slice(1).includes(letter));
 }
+
+type ArgvResult = {
+  names: Set<string>;
+  runner?: string;
+  textOnly: boolean;
+  /** Word positions that a shell runs as its program (a -c string, script file, or eval text). */
+  scriptWords?: number[];
+  /** True when a shell reads its program from standard input. */
+  readsStdin?: boolean;
+};
 
 class Analysis {
   readonly findings = new Set<RuleId>();
@@ -322,8 +359,7 @@ class Analysis {
     try {
       this.script(parseShell(text, 0, depth), depth, false);
     } catch (error) {
-      if (!(error instanceof ShellParseError)) throw error;
-      if (/nesting/.test(error.message)) this.add("shell.excessive-nesting");
+      if (error instanceof ShellParseError && /nesting/.test(error.message)) this.add("shell.excessive-nesting");
     }
   }
 
@@ -372,10 +408,8 @@ class Analysis {
     // Running the output of a download: `$(curl ...)` as the command, or fed to a shell.
     const commandWord = command.words.findIndex((word) => !isAssignment(word.value));
     if (commandWord !== -1 && wordFetches[commandWord]) this.add("supply-chain.remote-pipe-shell");
-    const runner = effective.runner;
-    if (runner && (SHELLS.has(runner) || runner === "source" || runner === "." || runner === "eval")) {
-      if (wordFetches.some(Boolean) || redirectFetches) this.add("supply-chain.remote-pipe-shell");
-    }
+    if ((effective.scriptWords ?? []).some((index) => wordFetches[index])) this.add("supply-chain.remote-pipe-shell");
+    if (effective.readsStdin && redirectFetches) this.add("supply-chain.remote-pipe-shell");
 
     if (!effective.textOnly) this.allTextOnly = false;
     else if (topLevel) this.markTextOnly(command);
@@ -405,7 +439,7 @@ class Analysis {
     input: string[],
     depth: number,
     command?: ShellCommand,
-  ): { names: Set<string>; runner?: string; textOnly: boolean } {
+  ): ArgvResult {
     const names = new Set<string>();
     let argv = [...input];
     let textOnly = true;
@@ -425,11 +459,31 @@ class Analysis {
       }
       names.add(name);
       const args = argv.slice(1);
+      // The effective argv is always a suffix of the input, so positions map back to words.
+      const offset = input.length - args.length;
 
-      const unwrapped = this.unwrap(name, args, depth, command);
+      if (SHELLS.has(name)) {
+        const info = this.shell(args, depth, command);
+        return {
+          names,
+          runner: name,
+          textOnly: false,
+          scriptWords: info.scriptIndex === undefined ? [] : [offset + info.scriptIndex],
+          readsStdin: info.readsStdin,
+        };
+      }
+      if (name === "source" || name === ".") {
+        return { names, runner: name, textOnly: false, scriptWords: args.length ? [offset] : [], readsStdin: false };
+      }
+      if (name === "eval") {
+        this.nestedScript(args.join(" "), depth + 1);
+        return { names, runner: name, textOnly: false, scriptWords: args.map((_, i) => offset + i), readsStdin: false };
+      }
+
+      const unwrapped = this.unwrap(name, args, depth);
       if (unwrapped === "stop") return { names, runner: name, textOnly: false };
       if (unwrapped) {
-        textOnly = false;
+        if (!TRANSPARENT_WRAPPERS.has(name)) textOnly = false;
         argv = unwrapped;
         continue;
       }
@@ -463,7 +517,7 @@ class Analysis {
    * when the wrapper's payload was handed off as a nested script. Returns
    * undefined for ordinary programs.
    */
-  private unwrap(name: string, args: string[], depth: number, command?: ShellCommand): string[] | "stop" | undefined {
+  private unwrap(name: string, args: string[], depth: number): string[] | "stop" | undefined {
     switch (name) {
       case "sudo":
       case "doas":
@@ -527,17 +581,9 @@ class Analysis {
         this.nestedScript(rest.join(" "), depth + 1);
         return "stop";
       }
-      case "eval":
-        this.nestedScript(args.join(" "), depth + 1);
-        return "stop";
       case "su":
-      case "runuser": {
-        for (let i = 0; i < args.length; i += 1) {
-          const value = longValue(args[i], "--command", args, i) ?? (args[i] === "-c" ? args[i + 1] : undefined);
-          if (value !== undefined) this.nestedScript(value, depth + 1);
-        }
-        return "stop";
-      }
+      case "runuser":
+        return this.switchUser(name, args, depth);
       case "find": {
         for (let i = 0; i < args.length; i += 1) {
           if (["-exec", "-execdir", "-ok", "-okdir"].includes(args[i])) {
@@ -551,21 +597,54 @@ class Analysis {
         return undefined;
       }
       default:
-        if (SHELLS.has(name)) {
-          this.shell(args, depth, command);
-          return "stop";
-        }
         return undefined;
     }
   }
 
-  private shell(args: string[], depth: number, command?: ShellCommand): void {
-    let script: string | undefined;
+  /** su / runuser: check -c, --command and --session-command, and runuser's direct `-u user cmd...` form. */
+  private switchUser(name: string, args: string[], depth: number): string[] | "stop" {
+    let direct = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (arg === "--") return direct ? args.slice(i + 1) : "stop";
+      const command =
+        longValue(arg, "--command", args, i) ??
+        longValue(arg, "--session-command", args, i) ??
+        (arg === "-c" ? args[i + 1] : arg.startsWith("-c") && arg.length > 2 ? arg.slice(2) : undefined);
+      if (command !== undefined) {
+        this.nestedScript(command, depth + 1);
+        if (arg === "-c" || arg === "--command" || arg === "--session-command") i += 1;
+        continue;
+      }
+      if (name === "runuser" && (arg === "-u" || arg === "--user")) {
+        direct = true;
+        i += 1;
+        continue;
+      }
+      if (["-g", "--group", "-G", "--supp-group", "-s", "--shell", "-w", "--whitelist-environment"].includes(arg)) {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith("-")) continue;
+      // runuser -u USER COMMAND...: the rest is the command to run.
+      if (direct) return args.slice(i);
+    }
+    return "stop";
+  }
+
+  /**
+   * Works out where a shell gets its program from: a -c string, a script
+   * file, or standard input. Checks the -c string, and standard input
+   * (heredoc or here-string) only when the shell reads its program from it.
+   */
+  private shell(args: string[], depth: number, command?: ShellCommand): { scriptIndex?: number; readsStdin: boolean } {
     let wantsScript = false;
+    let fromStdin = false;
+    let scriptIndex: number | undefined;
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i];
       if (arg === "--") {
-        if (wantsScript) script = args[i + 1];
+        if (!fromStdin && i + 1 < args.length) scriptIndex = i + 1;
         break;
       }
       if (["-o", "+o", "--rcfile", "--init-file", "-O", "+O"].includes(arg)) {
@@ -574,18 +653,23 @@ class Analysis {
       }
       if (/^[-+][A-Za-z]+$/.test(arg)) {
         if (arg.startsWith("-") && arg.includes("c")) wantsScript = true;
+        if (arg.startsWith("-") && arg.includes("s")) fromStdin = true;
         continue;
       }
       if (arg.startsWith("--")) continue;
-      if (wantsScript) script = arg;
+      if (!fromStdin) scriptIndex = i;
       break;
     }
-    if (script !== undefined) this.nestedScript(script, depth + 1);
-    // Scripts fed on standard input.
+    if (wantsScript && scriptIndex !== undefined) {
+      this.nestedScript(args[scriptIndex], depth + 1);
+      return { scriptIndex, readsStdin: false };
+    }
+    if (scriptIndex !== undefined && !wantsScript) return { scriptIndex, readsStdin: false };
     for (const redirect of command?.redirects ?? []) {
       if (redirect.heredoc) this.nestedScript(redirect.heredoc.body, depth + 1);
       if (redirect.op === "<<<" && redirect.target) this.nestedScript(redirect.target.value, depth + 1);
     }
+    return { readsStdin: true };
   }
 
   private isTextOnly(name: string, args: string[]): boolean {
@@ -680,7 +764,7 @@ class Analysis {
         if (args.some((arg) => /^(?:flushall|flushdb)$/i.test(arg))) this.add("database.destructive-ddl");
         return;
       case "rg":
-        if (options.some((option) => option === "--pre" || option.startsWith("--pre="))) {
+        if (optionsOutsideValues(args, RG_VALUE_OPTIONS).some((option) => option === "--pre" || option.startsWith("--pre="))) {
           this.add("shell.program-launcher-option");
         }
         return;
@@ -765,7 +849,7 @@ class Analysis {
         }
         break;
       case "grep":
-        if (options.some((option) => /^(?:-O.*|--open-files-in-pager(?:=.*)?)$/.test(option))) {
+        if (optionsOutsideValues(rest, GIT_GREP_VALUE_OPTIONS).some((option) => /^(?:-O.*|--open-files-in-pager(?:=.*)?)$/.test(option))) {
           this.add("shell.program-launcher-option");
         }
         break;
@@ -779,13 +863,13 @@ class Analysis {
       }
       case "rebase":
         rest.forEach((arg, i) => {
-          const value = arg === "-x" ? rest[i + 1] : longValue(arg, "--exec", rest, i);
+          const value = arg === "-x" ? rest[i + 1] : /^-x./.test(arg) ? arg.slice(2) : longValue(arg, "--exec", rest, i);
           if (value !== undefined) this.nestedScript(value, depth + 1);
         });
         break;
       case "difftool":
         rest.forEach((arg, i) => {
-          const value = arg === "-x" ? rest[i + 1] : longValue(arg, "--extcmd", rest, i);
+          const value = arg === "-x" ? rest[i + 1] : /^-x./.test(arg) ? arg.slice(2) : longValue(arg, "--extcmd", rest, i);
           if (value !== undefined) this.nestedScript(value, depth + 1);
         });
         break;
@@ -878,8 +962,8 @@ function findRules(command: string): Set<RuleId> {
     analysis.script(parseShell(command), 0, true);
     parsed = true;
   } catch (error) {
-    if (!(error instanceof ShellParseError)) throw error;
-    if (/nesting/.test(error.message)) analysis.add("shell.excessive-nesting");
+    // Any parse problem falls back to the pattern rules over the full text.
+    if (error instanceof ShellParseError && /nesting/.test(error.message)) analysis.add("shell.excessive-nesting");
   }
   // Pattern rules always run. Plain-text arguments are hidden from them only
   // when the whole line parsed and every command in it is text-only.
