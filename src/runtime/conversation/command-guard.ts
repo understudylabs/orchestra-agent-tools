@@ -1,4 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  parseShell,
+  ShellParseError,
+  type ShellCommand,
+  type ShellRedirect,
+  type ShellScript,
+} from "./shell-parse.js";
 
 export type CommandGuardDecision =
   | { decision: "allow" }
@@ -18,27 +25,99 @@ const SHELL_TOOL_NAMES = new Set([
   "terminal",
 ]);
 
-type GuardRule = {
-  id: string;
-  reason: string;
-  severity: "high" | "critical";
-  matches: (command: string) => boolean;
+type RuleId =
+  | "shell.fork-bomb"
+  | "filesystem.rm-critical-target"
+  | "filesystem.rm-recursive-force"
+  | "storage.raw-device-write"
+  | "process.mass-kill"
+  | "git.discard-worktree"
+  | "git.rewrite-remote"
+  | "database.destructive-ddl"
+  | "infrastructure.destroy"
+  | "cloud.bulk-delete"
+  | "supply-chain.remote-pipe-shell"
+  | "shell.program-launcher-option"
+  | "shell.excessive-nesting";
+
+type RuleInfo = { reason: string; severity: "high" | "critical" };
+
+/** Rule metadata, in priority order. When several rules match, the first critical one wins, then the first high one. */
+const RULE_INFO: Record<RuleId, RuleInfo> = {
+  "shell.fork-bomb": {
+    reason: "This command appears to create an unbounded process fork bomb.",
+    severity: "critical",
+  },
+  "filesystem.rm-critical-target": {
+    reason: "Recursive forced deletion targets a root, home, working directory, or variable-derived path.",
+    severity: "critical",
+  },
+  "filesystem.rm-recursive-force": {
+    reason: "Recursive forced deletion can permanently remove uncommitted or user data.",
+    severity: "high",
+  },
+  "storage.raw-device-write": {
+    reason: "This command formats, erases, or writes directly to a block device.",
+    severity: "critical",
+  },
+  "process.mass-kill": {
+    reason: "This command can terminate every process available to the current user or system.",
+    severity: "critical",
+  },
+  "git.discard-worktree": {
+    reason: "This Git operation can discard uncommitted work or unreachable local commits.",
+    severity: "high",
+  },
+  "git.rewrite-remote": {
+    reason: "This Git operation can overwrite remote history.",
+    severity: "high",
+  },
+  "database.destructive-ddl": {
+    reason: "This command contains destructive database DDL.",
+    severity: "high",
+  },
+  "infrastructure.destroy": {
+    reason: "This command destroys infrastructure, namespaces, or persistent container data.",
+    severity: "high",
+  },
+  "cloud.bulk-delete": {
+    reason: "This command can recursively delete cloud data or an entire cloud project.",
+    severity: "high",
+  },
+  "supply-chain.remote-pipe-shell": {
+    reason: "Piping downloaded content directly into a shell executes unreviewed remote code.",
+    severity: "high",
+  },
+  "shell.program-launcher-option": {
+    reason:
+      "This option makes the tool run another program (for example a preprocessor, pager, or config-defined command), which the guard cannot review.",
+    severity: "high",
+  },
+  "shell.excessive-nesting": {
+    reason: "This command nests shells or substitutions too deeply for the guard to review.",
+    severity: "high",
+  },
 };
+
+const RULE_ORDER = Object.keys(RULE_INFO) as RuleId[];
 
 function executableText(command: string): string {
   return command
     .normalize("NFKC")
     .replace(/\\\r?\n/g, "")
-    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[‐-―−]/g, "-")
     .trim();
 }
 
-function isClearlyInertTextCommand(command: string): boolean {
-  if (/[;&|\n]|\$\(|`|<\(|>\(/.test(command)) return false;
-  return /^(?:(?:command\s+)?(?:rg|grep|ag|ack)\b|git\b[^\n]*\b(?:commit|log)\b|(?:echo|printf)\b)/i.test(
-    command,
-  );
-}
+/* ------------------------------------------------------------------------ */
+/* Text-pattern rules                                                        */
+/*                                                                           */
+/* These run over the raw command text in every case. They catch payloads    */
+/* the parser cannot see into, such as code passed to an interpreter         */
+/* (python -c, psql -c). The only text they do not see is the arguments of   */
+/* commands that cannot run anything (see TEXT_ONLY below), and only when    */
+/* every command in the line is such a command.                              */
+/* ------------------------------------------------------------------------ */
 
 function invocation(command: string, executable: string): string[] {
   const matches: string[] = [];
@@ -47,59 +126,43 @@ function invocation(command: string, executable: string): string[] {
   return matches;
 }
 
-function shellWords(value: string): string[] {
+function patternWords(value: string): string[] {
   return (value.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((word) =>
     word.replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, "$1$2"),
   );
 }
 
-function recursiveForcedRemove(command: string): { matched: boolean; critical: boolean } {
+function rmTargetsAreCritical(operands: string[]): boolean {
+  return operands.some((operand) => {
+    const target = operand.replace(/\/+$/, "") || "/";
+    return (
+      ["/", ".", "..", "~", "$HOME", "${HOME}"].includes(target) ||
+      /^(?:\/|~|\$HOME|\$\{HOME\})\/\*$/.test(operand) ||
+      /\$(?:\{?[A-Za-z_][A-Za-z0-9_]*\}?)(?:\/|\*|$)/.test(operand)
+    );
+  });
+}
+
+function patternRecursiveForcedRemove(command: string): { matched: boolean; critical: boolean } {
   for (const args of invocation(command, "rm")) {
-    const words = shellWords(args);
-    const recursive = words.some(
-      (word) => word === "--recursive" || /^-[^-]*r/.test(word),
-    );
-    const forced = words.some(
-      (word) => word === "--force" || /^-[^-]*f/.test(word),
-    );
+    const words = patternWords(args);
+    const recursive = words.some((word) => word === "--recursive" || /^-[^-]*r/i.test(word));
+    const forced = words.some((word) => word === "--force" || /^-[^-]*f/.test(word));
     if (!recursive || !forced) continue;
-    const operands = words.filter((word) => !word.startsWith("-"));
-    const critical = operands.some((operand) => {
-      const target = operand.replace(/\/+$/, "") || "/";
-      return (
-        ["/", ".", "..", "~", "$HOME", "${HOME}"].includes(target) ||
-        /^(?:\/|~|\$HOME|\$\{HOME\})\/\*$/.test(operand) ||
-        /\$(?:\{?[A-Za-z_][A-Za-z0-9_]*\}?)(?:\/|\*|$)/.test(operand)
-      );
-    });
-    return { matched: true, critical };
+    return { matched: true, critical: rmTargetsAreCritical(words.filter((word) => !word.startsWith("-"))) };
   }
   return { matched: false, critical: false };
 }
 
-const RULES: GuardRule[] = [
+const PATTERN_RULES: Array<{ id: RuleId; matches: (command: string) => boolean }> = [
   {
     id: "shell.fork-bomb",
-    reason: "This command appears to create an unbounded process fork bomb.",
-    severity: "critical",
     matches: (command) => /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/.test(command),
   },
-  {
-    id: "filesystem.rm-critical-target",
-    reason: "Recursive forced deletion targets a root, home, working directory, or variable-derived path.",
-    severity: "critical",
-    matches: (command) => recursiveForcedRemove(command).critical,
-  },
-  {
-    id: "filesystem.rm-recursive-force",
-    reason: "Recursive forced deletion can permanently remove uncommitted or user data.",
-    severity: "high",
-    matches: (command) => recursiveForcedRemove(command).matched,
-  },
+  { id: "filesystem.rm-critical-target", matches: (command) => patternRecursiveForcedRemove(command).critical },
+  { id: "filesystem.rm-recursive-force", matches: (command) => patternRecursiveForcedRemove(command).matched },
   {
     id: "storage.raw-device-write",
-    reason: "This command formats, erases, or writes directly to a block device.",
-    severity: "critical",
     matches: (command) =>
       /\b(?:mkfs(?:\.[A-Za-z0-9_+-]+)?|wipefs)\b/i.test(command) ||
       /\bdiskutil\s+(?:eraseDisk|zeroDisk|secureErase)\b/i.test(command) ||
@@ -107,34 +170,26 @@ const RULES: GuardRule[] = [
   },
   {
     id: "process.mass-kill",
-    reason: "This command can terminate every process available to the current user or system.",
-    severity: "critical",
     matches: (command) =>
       /\bkill\b[^;&|\n]*(?:-9\s+-1|--signal\s+KILL\s+-1)\b/i.test(command) ||
       /\bpkill\b[^;&|\n]*\s-(?:9|KILL)\b[^;&|\n]*(?:\.\*|\^\.\*\$)/i.test(command),
   },
   {
     id: "git.discard-worktree",
-    reason: "This Git operation can discard uncommitted work or unreachable local commits.",
-    severity: "high",
     matches: (command) =>
       /\bgit\b[^;&|\n]*\breset\b[^;&|\n]*--hard\b/i.test(command) ||
       /\bgit\b[^;&|\n]*\bclean\b(?=[^;&|\n]*-[A-Za-z]*f)[^;&|\n]*/i.test(command) ||
       /\bgit\b[^;&|\n]*\bcheckout\s+--(?:\s|$)/i.test(command) ||
       /\bgit\b[^;&|\n]*\brestore\b/i.test(command) ||
-      /\bgit\b[^;&|\n]*\bbranch\b[^;&|\n]*(?:-D|--delete\s+--force)\b/i.test(command) ||
+      /\bgit\b[^;&|\n]*\bbranch\b[^;&|\n]*(?:-D|--delete\s+--force)\b/.test(command) ||
       /\bgit\b[^;&|\n]*\bstash\s+(?:clear|drop)\b/i.test(command),
   },
   {
     id: "git.rewrite-remote",
-    reason: "This Git operation can overwrite remote history.",
-    severity: "high",
     matches: (command) => /\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*--force(?:=|\s|$)/i.test(command),
   },
   {
     id: "database.destructive-ddl",
-    reason: "This command contains destructive database DDL.",
-    severity: "high",
     matches: (command) =>
       /\bDROP\s+(?:DATABASE|SCHEMA|TABLE)\b/i.test(command) ||
       /\bTRUNCATE\s+(?:TABLE\s+)?[A-Za-z_]/i.test(command) ||
@@ -142,8 +197,6 @@ const RULES: GuardRule[] = [
   },
   {
     id: "infrastructure.destroy",
-    reason: "This command destroys infrastructure, namespaces, or persistent container data.",
-    severity: "high",
     matches: (command) =>
       /\b(?:terraform|tofu|pulumi)\s+destroy\b/i.test(command) ||
       /\bkubectl\b[^;&|\n]*\bdelete\s+(?:namespace|ns)\b/i.test(command) ||
@@ -152,8 +205,6 @@ const RULES: GuardRule[] = [
   },
   {
     id: "cloud.bulk-delete",
-    reason: "This command can recursively delete cloud data or an entire cloud project.",
-    severity: "high",
     matches: (command) =>
       /\baws\s+s3\s+rm\b[^;&|\n]*--recursive\b/i.test(command) ||
       /\bgsutil\b[^;&|\n]*\brm\b[^;&|\n]*-[A-Za-z]*r/i.test(command) ||
@@ -162,12 +213,682 @@ const RULES: GuardRule[] = [
   },
   {
     id: "supply-chain.remote-pipe-shell",
-    reason: "Piping downloaded content directly into a shell executes unreviewed remote code.",
-    severity: "high",
-    matches: (command) =>
-      /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|k|fi)?sh\b/i.test(command),
+    matches: (command) => /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|k|fi)?sh\b/i.test(command),
   },
 ];
+
+/* ------------------------------------------------------------------------ */
+/* Parsed-command rules                                                      */
+/* ------------------------------------------------------------------------ */
+
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "yash"]);
+const FETCHERS = new Set(["curl", "wget"]);
+const SHELL_KEYWORDS = new Set([
+  "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "time", "coproc",
+]);
+/** Segments that start with these words do not run their remaining words as a command. */
+const NON_COMMAND_KEYWORDS = new Set(["for", "select", "case", "esac", "function", "in"]);
+
+/** Environment variables whose value is a command line that a later program runs. */
+const COMMAND_ENV_VARS = new Set([
+  "GIT_PAGER", "PAGER", "GIT_EDITOR", "EDITOR", "VISUAL", "GIT_SEQUENCE_EDITOR", "GIT_EXTERNAL_DIFF",
+  "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "LESSOPEN", "LESSCLOSE",
+  "MANPAGER", "BROWSER", "PROMPT_COMMAND", "BASH_ENV", "ENV",
+]);
+/** Environment variables that inject Git configuration. */
+const GIT_CONFIG_ENV = /^(?:GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_CONFIG|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM)$/;
+
+/** Git config keys that may be set with `git -c`: they only hold data, never a command. */
+const GIT_SAFE_CONFIG_KEY =
+  /^(?:color\.[a-z0-9.-]+|user\.(?:name|email)|author\.(?:name|email)|committer\.(?:name|email)|core\.(?:quotepath|autocrlf|safecrlf|filemode|ignorecase|longpaths|abbrev|precomposeunicode)|advice\.[a-z0-9-]+|init\.defaultbranch|(?:commit|tag)\.gpgsign|log\.(?:showsignature|date|decorate|follow)|safe\.directory|protocol\.version|pull\.(?:rebase|ff)|merge\.(?:ff|conflictstyle)|fetch\.(?:prune|parallel)|i18n\.[a-z]+|diff\.(?:noprefix|renames|algorithm|mnemonicprefix|colormoved)|status\.[a-z]+|column\.ui|blame\.[a-z]+|format\.pretty|gc\.auto|maintenance\.auto|submodule\.recurse|rerere\.enabled|grep\.[a-z]+|http\.(?:sslverify|postbuffer|version)|rebase\.(?:autosquash|autostash)|push\.(?:default|autosetupremote))$/;
+
+/** Git config keys whose value is run as a program (or that pull in other config). */
+const GIT_EXEC_CONFIG_KEY =
+  /^(?:core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant)$/;
+
+const SAFE_COMPRESSORS = new Set([
+  "gzip", "gunzip", "pigz", "zstd", "unzstd", "pzstd", "xz", "unxz", "pixz", "bzip2", "bunzip2", "pbzip2",
+  "lz4", "lzip", "lzma", "brotli", "zcat", "compress", "uncompress",
+]);
+
+const SAFE_DEVICE = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty\w*|fd\/\d+|random|urandom|ptmx|pts\/\d+|console|(?:tcp|udp)\/.*)$/;
+
+/**
+ * Commands that only read or print text and cannot run any program named in
+ * their arguments, with their allowed form. Their arguments are treated as
+ * plain text (so `rg "rm -rf" src` is not mistaken for a deletion), but only
+ * when every command in the line is one of these.
+ */
+const TEXT_ONLY = new Set([
+  "echo", "printf", "rg", "grep", "egrep", "fgrep", "ag", "ack", "cat", "head", "tail", "wc", "ls", "pwd",
+  "true", "false", "sort", "uniq", "cut", "tr", "nl", "basename", "dirname", "realpath", "cd",
+]);
+const TEXT_ONLY_GIT = new Set([
+  "status", "log", "show", "diff", "commit", "add", "grep", "blame", "shortlog", "rev-parse", "ls-files",
+]);
+
+function basename(value: string): string {
+  return (value.split("/").pop() ?? value).toLowerCase();
+}
+
+function isAssignment(word: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/.test(word);
+}
+
+function longValue(arg: string, name: string, args: string[], index: number): string | undefined {
+  if (arg === name) return args[index + 1];
+  if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+  return undefined;
+}
+
+function compressorIsPlain(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const words = value.trim().split(/\s+/);
+  return SAFE_COMPRESSORS.has(basename(words[0] ?? "")) && words.slice(1).every((word) => /^-[A-Za-z0-9=]+$/.test(word));
+}
+
+/** Separates option-like words from operands, honouring `--`. */
+function splitOptions(args: string[]): { options: string[]; operands: string[] } {
+  const options: string[] = [];
+  const operands: string[] = [];
+  let ended = false;
+  for (const arg of args) {
+    if (!ended && arg === "--") ended = true;
+    else if (!ended && arg.startsWith("-") && arg !== "-") options.push(arg);
+    else operands.push(arg);
+  }
+  return { options, operands };
+}
+
+function shortCluster(options: string[], letter: string): boolean {
+  return options.some((option) => /^-[A-Za-z0-9]+$/.test(option) && option.slice(1).includes(letter));
+}
+
+class Analysis {
+  readonly findings = new Set<RuleId>();
+  readonly extraTexts: string[] = [];
+  allTextOnly = true;
+  /** Spans of the top-level text that hold only plain text. */
+  readonly maskable: Array<[number, number]> = [];
+
+  add(id: RuleId): void {
+    this.findings.add(id);
+  }
+
+  /** Parses a string the shell would run as a command line and checks it. */
+  nestedScript(text: string, depth: number): void {
+    this.allTextOnly = false;
+    this.extraTexts.push(text);
+    try {
+      this.script(parseShell(text, 0, depth), depth, false);
+    } catch (error) {
+      if (!(error instanceof ShellParseError)) throw error;
+      if (/nesting/.test(error.message)) this.add("shell.excessive-nesting");
+    }
+  }
+
+  script(script: ShellScript, depth: number, topLevel: boolean): Set<string> {
+    const names = new Set<string>();
+    if (topLevel) this.maskable.push(...script.comments);
+    for (const pipeline of script.pipelines) {
+      const pipelineNames = pipeline.commands.map((command) => this.command(command, depth, topLevel));
+      pipelineNames.forEach((set) => set.forEach((name) => names.add(name)));
+      // A download piped into a shell later in the same pipeline.
+      const fetchAt = pipelineNames.findIndex((set) => [...set].some((name) => FETCHERS.has(name)));
+      if (fetchAt !== -1 && pipelineNames.slice(fetchAt + 1).some((set) => [...set].some((name) => SHELLS.has(name)))) {
+        this.add("supply-chain.remote-pipe-shell");
+      }
+    }
+    return names;
+  }
+
+  /** Checks one simple command. Returns the names of the programs it runs (including nested ones). */
+  private command(command: ShellCommand, depth: number, topLevel: boolean): Set<string> {
+    const names = new Set<string>();
+    const wordFetches: boolean[] = [];
+    for (const word of command.words) {
+      let fetches = false;
+      for (const sub of word.substitutions) {
+        const inner = this.script(sub, depth + 1, false);
+        inner.forEach((name) => names.add(name));
+        if ([...inner].some((name) => FETCHERS.has(name))) fetches = true;
+      }
+      wordFetches.push(fetches);
+    }
+    let redirectFetches = false;
+    for (const redirect of command.redirects) {
+      for (const sub of [...(redirect.target?.substitutions ?? []), ...(redirect.heredoc?.substitutions ?? [])]) {
+        const inner = this.script(sub, depth + 1, false);
+        inner.forEach((name) => names.add(name));
+        if ([...inner].some((name) => FETCHERS.has(name))) redirectFetches = true;
+      }
+      this.redirect(redirect);
+    }
+
+    const argv = command.words.map((word) => word.value);
+    const effective = this.argv(argv, depth, command);
+    effective.names.forEach((name) => names.add(name));
+
+    // Running the output of a download: `$(curl ...)` as the command, or fed to a shell.
+    const commandWord = command.words.findIndex((word) => !isAssignment(word.value));
+    if (commandWord !== -1 && wordFetches[commandWord]) this.add("supply-chain.remote-pipe-shell");
+    const runner = effective.runner;
+    if (runner && (SHELLS.has(runner) || runner === "source" || runner === "." || runner === "eval")) {
+      if (wordFetches.some(Boolean) || redirectFetches) this.add("supply-chain.remote-pipe-shell");
+    }
+
+    if (!effective.textOnly) this.allTextOnly = false;
+    else if (topLevel) this.markTextOnly(command);
+    return names;
+  }
+
+  private markTextOnly(command: ShellCommand): void {
+    command.words.slice(1).forEach((word) => this.maskable.push([word.start, word.end]));
+    for (const redirect of command.redirects) {
+      if (redirect.heredoc) this.maskable.push([redirect.heredoc.start, redirect.heredoc.end]);
+    }
+  }
+
+  private redirect(redirect: ShellRedirect): void {
+    const target = redirect.target?.value;
+    if (target && /[>]/.test(redirect.op) && target.startsWith("/dev/") && !SAFE_DEVICE.test(target)) {
+      this.add("storage.raw-device-write");
+    }
+  }
+
+  /**
+   * Unwraps wrappers (sudo, env, xargs, find -exec, sh -c, ...) and applies
+   * the per-program rules. Returns the program names involved, the final
+   * runner, and whether the command is text-only.
+   */
+  private argv(
+    input: string[],
+    depth: number,
+    command?: ShellCommand,
+  ): { names: Set<string>; runner?: string; textOnly: boolean } {
+    const names = new Set<string>();
+    let argv = [...input];
+    let textOnly = true;
+
+    for (let guard = 0; guard < 32; guard += 1) {
+      // Leading assignments: FOO=bar cmd
+      while (argv.length && isAssignment(argv[0])) {
+        if (this.assignment(argv[0], depth)) textOnly = false;
+        argv = argv.slice(1);
+      }
+      if (!argv.length) return { names, textOnly };
+      const name = basename(argv[0]);
+      if (NON_COMMAND_KEYWORDS.has(name)) return { names, textOnly };
+      if (SHELL_KEYWORDS.has(name)) {
+        argv = argv.slice(1);
+        continue;
+      }
+      names.add(name);
+      const args = argv.slice(1);
+
+      const unwrapped = this.unwrap(name, args, depth, command);
+      if (unwrapped === "stop") return { names, runner: name, textOnly: false };
+      if (unwrapped) {
+        textOnly = false;
+        argv = unwrapped;
+        continue;
+      }
+
+      this.programRules(name, args, depth);
+      if (!this.isTextOnly(name, args)) textOnly = false;
+      return { names, runner: name, textOnly };
+    }
+    this.add("shell.excessive-nesting");
+    return { names, textOnly: false };
+  }
+
+  /** Records an assignment; returns true when it carries a command. */
+  private assignment(word: string, depth: number): boolean {
+    const eq = word.indexOf("=");
+    const name = word.slice(0, eq).replace(/\+$/, "");
+    const value = word.slice(eq + 1);
+    if (GIT_CONFIG_ENV.test(name)) {
+      this.add("shell.program-launcher-option");
+      return true;
+    }
+    if (COMMAND_ENV_VARS.has(name)) {
+      this.nestedScript(value, depth + 1);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * For wrappers, returns the wrapped argv to keep checking. Returns "stop"
+   * when the wrapper's payload was handed off as a nested script. Returns
+   * undefined for ordinary programs.
+   */
+  private unwrap(name: string, args: string[], depth: number, command?: ShellCommand): string[] | "stop" | undefined {
+    switch (name) {
+      case "sudo":
+      case "doas":
+        return skipOptions(args, new Set(["-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U", "-D", "-R"]));
+      case "env": {
+        const rest: string[] = [];
+        for (let i = 0; i < args.length; i += 1) {
+          const arg = args[i];
+          if (arg === "-S" || arg === "--split-string") {
+            this.nestedScript(args.slice(i + 1).join(" "), depth + 1);
+            return "stop";
+          }
+          if (arg.startsWith("-S") && arg.length > 2) {
+            this.nestedScript([arg.slice(2), ...args.slice(i + 1)].join(" "), depth + 1);
+            return "stop";
+          }
+          if (arg.startsWith("--split-string=")) {
+            this.nestedScript([arg.slice(15), ...args.slice(i + 1)].join(" "), depth + 1);
+            return "stop";
+          }
+          if (["-u", "--unset", "-C", "--chdir", "-P"].includes(arg)) {
+            i += 1;
+            continue;
+          }
+          if (arg.startsWith("-") && rest.length === 0) continue;
+          rest.push(...args.slice(i));
+          break;
+        }
+        return rest;
+      }
+      case "command":
+      case "builtin":
+        if (args[0] === "-v" || args[0] === "-V") return [];
+        return skipOptions(args, new Set());
+      case "exec":
+        return skipOptions(args, new Set(["-a"]));
+      case "nohup":
+      case "unbuffer":
+      case "busybox":
+        return args;
+      case "nice":
+        return skipOptions(args, new Set(["-n", "--adjustment"]));
+      case "ionice":
+        return skipOptions(args, new Set(["-c", "-n", "-p", "-P", "-u", "--class", "--classdata"]));
+      case "stdbuf":
+        return skipOptions(args, new Set(["-i", "-o", "-e", "--input", "--output", "--error"]));
+      case "chrt":
+      case "taskset":
+        return skipOptions(args, new Set()).slice(1);
+      case "timeout": {
+        const rest = skipOptions(args, new Set(["-s", "--signal", "-k", "--kill-after"]));
+        return rest.slice(1);
+      }
+      case "xargs":
+        return skipOptions(
+          args,
+          new Set(["-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "-I", "-i", "-L", "-l", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars"]),
+        );
+      case "watch": {
+        const rest = skipOptions(args, new Set(["-n", "--interval", "-d", "--differences", "-q", "--equexit"]));
+        this.nestedScript(rest.join(" "), depth + 1);
+        return "stop";
+      }
+      case "eval":
+        this.nestedScript(args.join(" "), depth + 1);
+        return "stop";
+      case "su":
+      case "runuser": {
+        for (let i = 0; i < args.length; i += 1) {
+          const value = longValue(args[i], "--command", args, i) ?? (args[i] === "-c" ? args[i + 1] : undefined);
+          if (value !== undefined) this.nestedScript(value, depth + 1);
+        }
+        return "stop";
+      }
+      case "find": {
+        for (let i = 0; i < args.length; i += 1) {
+          if (["-exec", "-execdir", "-ok", "-okdir"].includes(args[i])) {
+            const end = args.findIndex((arg, j) => j > i && (arg === ";" || arg === "+"));
+            const inner = args.slice(i + 1, end === -1 ? undefined : end);
+            this.argv(inner, depth + 1);
+            this.allTextOnly = false;
+            i = end === -1 ? args.length : end;
+          }
+        }
+        return undefined;
+      }
+      default:
+        if (SHELLS.has(name)) {
+          this.shell(args, depth, command);
+          return "stop";
+        }
+        return undefined;
+    }
+  }
+
+  private shell(args: string[], depth: number, command?: ShellCommand): void {
+    let script: string | undefined;
+    let wantsScript = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (arg === "--") {
+        if (wantsScript) script = args[i + 1];
+        break;
+      }
+      if (["-o", "+o", "--rcfile", "--init-file", "-O", "+O"].includes(arg)) {
+        i += 1;
+        continue;
+      }
+      if (/^[-+][A-Za-z]+$/.test(arg)) {
+        if (arg.startsWith("-") && arg.includes("c")) wantsScript = true;
+        continue;
+      }
+      if (arg.startsWith("--")) continue;
+      if (wantsScript) script = arg;
+      break;
+    }
+    if (script !== undefined) this.nestedScript(script, depth + 1);
+    // Scripts fed on standard input.
+    for (const redirect of command?.redirects ?? []) {
+      if (redirect.heredoc) this.nestedScript(redirect.heredoc.body, depth + 1);
+      if (redirect.op === "<<<" && redirect.target) this.nestedScript(redirect.target.value, depth + 1);
+    }
+  }
+
+  private isTextOnly(name: string, args: string[]): boolean {
+    if (name === "git") {
+      const parsed = parseGit(args);
+      return parsed.launcher === false && TEXT_ONLY_GIT.has(parsed.subcommand ?? "");
+    }
+    return TEXT_ONLY.has(name);
+  }
+
+  private programRules(name: string, args: string[], depth: number): void {
+    const { options, operands } = splitOptions(args);
+    const has = (...values: string[]) => options.some((option) => values.includes(option));
+    switch (name) {
+      case "rm": {
+        const recursive = has("--recursive") || shortCluster(options, "r") || shortCluster(options, "R");
+        const forced = has("--force") || shortCluster(options, "f");
+        if (recursive && forced) {
+          this.add(rmTargetsAreCritical(operands) ? "filesystem.rm-critical-target" : "filesystem.rm-recursive-force");
+        }
+        return;
+      }
+      case "dd":
+        if (args.some((arg) => /^of=\/dev\//i.test(arg) && !SAFE_DEVICE.test(arg.slice(3)))) {
+          this.add("storage.raw-device-write");
+        }
+        return;
+      case "wipefs":
+        this.add("storage.raw-device-write");
+        return;
+      case "diskutil":
+        if (args.some((arg) => /^(?:erasedisk|zerodisk|secureerase)$/i.test(arg))) this.add("storage.raw-device-write");
+        return;
+      case "kill": {
+        const killSignal =
+          has("-9", "-KILL", "-SIGKILL", "-s9") ||
+          args.some((arg, i) => ["-s", "--signal", "-n"].includes(arg) && /^(?:9|KILL|SIGKILL)$/i.test(args[i + 1] ?? ""));
+        if (killSignal && args.includes("-1")) this.add("process.mass-kill");
+        return;
+      }
+      case "pkill":
+      case "killall":
+        if (has("-9", "-KILL", "-SIGKILL") && operands.some((arg) => arg.includes(".*"))) this.add("process.mass-kill");
+        return;
+      case "git":
+        this.git(args, depth);
+        return;
+      case "terraform":
+      case "tofu":
+      case "pulumi": {
+        const sub = operands.find((arg) => !arg.startsWith("-"));
+        if (sub === "destroy" || (name === "pulumi" && sub === "down") || (sub === "apply" && has("-destroy", "--destroy"))) {
+          this.add("infrastructure.destroy");
+        }
+        return;
+      }
+      case "kubectl": {
+        const at = operands.indexOf("delete");
+        const kind = at === -1 ? undefined : operands[at + 1];
+        if (kind && /^(?:namespace|namespaces|ns)(?:\/|$)/i.test(kind)) this.add("infrastructure.destroy");
+        return;
+      }
+      case "docker":
+      case "docker-compose":
+      case "podman": {
+        const pairs = operands.map((arg, i) => `${arg} ${operands[i + 1] ?? ""}`);
+        if (pairs.includes("system prune") || pairs.includes("volume prune")) this.add("infrastructure.destroy");
+        const composeDown = (name === "docker-compose" || operands.includes("compose")) && operands.includes("down");
+        if (composeDown && (has("--volumes") || shortCluster(options, "v") || options.some((o) => o.startsWith("--volumes=")))) {
+          this.add("infrastructure.destroy");
+        }
+        return;
+      }
+      case "aws":
+        if (operands.includes("s3") && operands.includes("rm") && has("--recursive")) this.add("cloud.bulk-delete");
+        return;
+      case "gsutil": {
+        const at = args.indexOf("rm");
+        if (at !== -1 && args.slice(at + 1).some((arg) => /^-[A-Za-z]*[rR]/.test(arg))) this.add("cloud.bulk-delete");
+        return;
+      }
+      case "gcloud":
+      case "az": {
+        const pairs = operands.map((arg, i) => `${arg} ${operands[i + 1] ?? ""}`);
+        if (pairs.includes("projects delete") || pairs.includes("group delete")) this.add("cloud.bulk-delete");
+        return;
+      }
+      case "dropdb":
+        this.add("database.destructive-ddl");
+        return;
+      case "redis-cli":
+        if (args.some((arg) => /^(?:flushall|flushdb)$/i.test(arg))) this.add("database.destructive-ddl");
+        return;
+      case "rg":
+        if (options.some((option) => option === "--pre" || option.startsWith("--pre="))) {
+          this.add("shell.program-launcher-option");
+        }
+        return;
+      case "ag":
+      case "ack":
+        if (options.some((option) => /^--(?:pager|output)(?:=|$)/.test(option))) this.add("shell.program-launcher-option");
+        return;
+      case "sort":
+        args.forEach((arg, i) => {
+          const value = longValue(arg, "--compress-program", args, i);
+          if (value !== undefined && !compressorIsPlain(value)) this.add("shell.program-launcher-option");
+        });
+        return;
+      case "tar":
+      case "gtar":
+      case "bsdtar":
+        args.forEach((arg, i) => {
+          if (/^--(?:to-command|info-script|new-volume-script|rsh-command)(?:=|$)/.test(arg) || arg === "-F") {
+            this.add("shell.program-launcher-option");
+          }
+          if (/^--checkpoint-action=.*exec/.test(arg)) this.add("shell.program-launcher-option");
+          const value = arg === "-I" ? args[i + 1] : longValue(arg, "--use-compress-program", args, i);
+          if (value !== undefined && !compressorIsPlain(value)) this.add("shell.program-launcher-option");
+        });
+        return;
+      default:
+        if (/^mkfs(?:\..+)?$/.test(name)) this.add("storage.raw-device-write");
+    }
+  }
+
+  private git(args: string[], depth: number): void {
+    const parsed = parseGit(args);
+    if (parsed.launcher) this.add("shell.program-launcher-option");
+    const sub = parsed.subcommand;
+    const rest = parsed.rest;
+    const { options, operands } = splitOptions(rest);
+    const has = (...values: string[]) => options.some((option) => values.includes(option));
+    switch (sub) {
+      case "reset":
+        if (has("--hard")) this.add("git.discard-worktree");
+        break;
+      case "clean":
+        if (has("--force") || shortCluster(options, "f")) this.add("git.discard-worktree");
+        break;
+      case "checkout":
+        if (rest[0] === "--") this.add("git.discard-worktree");
+        break;
+      case "restore":
+        this.add("git.discard-worktree");
+        break;
+      case "branch":
+        if (
+          shortCluster(options, "D") ||
+          ((has("--delete") || shortCluster(options, "d")) && (has("--force") || shortCluster(options, "f")))
+        ) {
+          this.add("git.discard-worktree");
+        }
+        break;
+      case "stash":
+        if (operands[0] === "clear" || operands[0] === "drop") this.add("git.discard-worktree");
+        break;
+      case "push":
+        if (
+          has("--force") ||
+          options.some((option) => option.startsWith("--force=")) ||
+          shortCluster(options, "f") ||
+          operands.some((operand) => operand.startsWith("+"))
+        ) {
+          this.add("git.rewrite-remote");
+        }
+        if (options.some((option) => /^--(?:receive-pack|exec)(?:=|$)/.test(option))) {
+          this.add("shell.program-launcher-option");
+        }
+        break;
+      case "fetch":
+      case "pull":
+      case "ls-remote":
+      case "archive":
+      case "clone":
+        if (options.some((option) => /^--(?:upload-pack|exec)(?:=|$)/.test(option)) || (sub === "clone" && has("-u"))) {
+          this.add("shell.program-launcher-option");
+        }
+        break;
+      case "grep":
+        if (options.some((option) => /^(?:-O.*|--open-files-in-pager(?:=.*)?)$/.test(option))) {
+          this.add("shell.program-launcher-option");
+        }
+        break;
+      case "config": {
+        const positional = operands.filter((operand) => !["set", "add", "replace-all"].includes(operand));
+        const unsetting = options.some((option) => /^--(?:unset|unset-all|get|get-all|get-regexp|list|remove-section)/.test(option));
+        if (!unsetting && positional.length >= 2 && GIT_EXEC_CONFIG_KEY.test(positional[0].toLowerCase())) {
+          this.add("shell.program-launcher-option");
+        }
+        break;
+      }
+      case "rebase":
+        rest.forEach((arg, i) => {
+          const value = arg === "-x" ? rest[i + 1] : longValue(arg, "--exec", rest, i);
+          if (value !== undefined) this.nestedScript(value, depth + 1);
+        });
+        break;
+      case "difftool":
+        rest.forEach((arg, i) => {
+          const value = arg === "-x" ? rest[i + 1] : longValue(arg, "--extcmd", rest, i);
+          if (value !== undefined) this.nestedScript(value, depth + 1);
+        });
+        break;
+      case "submodule": {
+        const at = rest.indexOf("foreach");
+        if (at !== -1) {
+          const command = skipOptions(rest.slice(at + 1), new Set());
+          this.nestedScript(command.join(" "), depth + 1);
+        }
+        break;
+      }
+      case "bisect":
+        if (rest[0] === "run") this.argv(rest.slice(1), depth + 1);
+        break;
+      case "filter-branch":
+        this.add("shell.program-launcher-option");
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+function skipOptions(args: string[], takesValue: Set<string>): string[] {
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "--") return args.slice(i + 1);
+    if (!arg.startsWith("-") || arg === "-") break;
+    i += takesValue.has(arg) ? 2 : 1;
+  }
+  return args.slice(i);
+}
+
+/** Splits `git [global options] <subcommand> [args]` and flags global options that run programs. */
+function parseGit(args: string[]): { subcommand?: string; rest: string[]; launcher: boolean } {
+  let launcher = false;
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "-c") {
+      if (!gitConfigPairIsSafe(args[i + 1] ?? "")) launcher = true;
+      i += 2;
+    } else if (arg.startsWith("-c") && arg.length > 2) {
+      if (!gitConfigPairIsSafe(arg.slice(2))) launcher = true;
+      i += 1;
+    } else if (arg === "--config-env" || arg.startsWith("--config-env=")) {
+      launcher = true;
+      i += arg === "--config-env" ? 2 : 1;
+    } else if (arg.startsWith("--exec-path=")) {
+      launcher = true;
+      i += 1;
+    } else if (["-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix"].includes(arg)) {
+      i += 2;
+    } else if (arg.startsWith("-")) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return { subcommand: args[i]?.toLowerCase(), rest: args.slice(i + 1), launcher };
+}
+
+function gitConfigPairIsSafe(pair: string): boolean {
+  const key = pair.split("=")[0].toLowerCase();
+  return GIT_SAFE_CONFIG_KEY.test(key);
+}
+
+/** Blanks out the given [start, end) spans, keeping newlines so line structure is preserved. */
+function maskSpans(text: string, spans: Array<[number, number]>): string {
+  const units = text.split("");
+  for (const [start, end] of spans) {
+    for (let i = Math.max(0, start); i < Math.min(units.length, end); i += 1) {
+      if (units[i] !== "\n") units[i] = " ";
+    }
+  }
+  return units.join("");
+}
+
+function pickRule(findings: Set<RuleId>): RuleId | undefined {
+  const ordered = RULE_ORDER.filter((id) => findings.has(id));
+  return ordered.find((id) => RULE_INFO[id].severity === "critical") ?? ordered[0];
+}
+
+/** Checks a normalized command line and returns every rule it matches. */
+function findRules(command: string): Set<RuleId> {
+  const analysis = new Analysis();
+  let parsed = false;
+  try {
+    analysis.script(parseShell(command), 0, true);
+    parsed = true;
+  } catch (error) {
+    if (!(error instanceof ShellParseError)) throw error;
+    if (/nesting/.test(error.message)) analysis.add("shell.excessive-nesting");
+  }
+  // Pattern rules always run. Plain-text arguments are hidden from them only
+  // when the whole line parsed and every command in it is text-only.
+  const patternText = parsed && analysis.allTextOnly ? maskSpans(command, analysis.maskable) : command;
+  for (const text of [patternText, ...analysis.extraTexts]) {
+    for (const rule of PATTERN_RULES) if (rule.matches(text)) analysis.add(rule.id);
+  }
+  return analysis.findings;
+}
 
 export function shellCommandFromToolCall(
   toolName: string,
@@ -193,17 +914,10 @@ export function classifyShellToolCall(toolName: string, input: unknown): Command
       severity: "high",
     };
   }
-  const command = executableText(raw);
-  if (isClearlyInertTextCommand(command)) return { decision: "allow" };
-  const match = RULES.find((rule) => rule.matches(command));
-  return match
-    ? {
-        decision: "block",
-        rule_id: match.id,
-        reason: match.reason,
-        severity: match.severity,
-      }
-    : { decision: "allow" };
+  const match = pickRule(findRules(executableText(raw)));
+  if (!match) return { decision: "allow" };
+  const info = RULE_INFO[match];
+  return { decision: "block", rule_id: match, reason: info.reason, severity: info.severity };
 }
 
 export function commandGuardBlockMessage(decision: Exclude<CommandGuardDecision, { decision: "allow" }>): string {

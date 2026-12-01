@@ -1,0 +1,411 @@
+// A small POSIX/bash-style shell parser used by the command guard.
+//
+// It does not evaluate anything. It splits a command line into pipelines and
+// simple commands, removes quoting the way the shell would, separates
+// redirects from arguments, reads heredocs, and parses command and process
+// substitutions into nested scripts so that every command the shell would
+// run can be checked.
+
+export type ShellWord = {
+  /** The word after quote removal. Expansions such as $HOME or $(...) are kept as written. */
+  value: string;
+  start: number;
+  end: number;
+  /** Command substitutions and process substitutions found inside the word. */
+  substitutions: ShellScript[];
+};
+
+export type ShellRedirect = {
+  op: string;
+  target?: ShellWord;
+  heredoc?: {
+    body: string;
+    start: number;
+    end: number;
+    quoted: boolean;
+    substitutions: ShellScript[];
+  };
+};
+
+export type ShellCommand = { words: ShellWord[]; redirects: ShellRedirect[] };
+export type ShellPipeline = { commands: ShellCommand[] };
+export type ShellScript = {
+  pipelines: ShellPipeline[];
+  /** Spans of comments, as [start, end) offsets. */
+  comments: Array<[number, number]>;
+};
+
+export class ShellParseError extends Error {}
+
+export const MAX_SHELL_NESTING = 12;
+
+const WORD_BREAK = new Set([" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"]);
+const REDIRECT_OPS = ["<<<", "<<-", "&>>", "<<", "<>", "<&", ">>", ">|", ">&", "&>", "<", ">"];
+
+type PendingHeredoc = { delimiter: string; stripTabs: boolean; quoted: boolean; redirect: ShellRedirect };
+
+class Parser {
+  private pos = 0;
+  private parenDepth = 0;
+  private pendingHeredocs: PendingHeredoc[] = [];
+  private readonly pipelines: ShellPipeline[] = [];
+  private readonly comments: Array<[number, number]> = [];
+  private commands: ShellCommand[] = [];
+  private words: ShellWord[] = [];
+  private redirects: ShellRedirect[] = [];
+
+  constructor(
+    private readonly src: string,
+    private readonly base: number,
+    private readonly depth: number,
+  ) {
+    if (depth > MAX_SHELL_NESTING) throw new ShellParseError("nesting too deep");
+  }
+
+  /** Parse until end of input, or until an unmatched `)` when `untilParen` is set. Returns the script and the index after it. */
+  parse(untilParen: boolean): { script: ShellScript; end: number } {
+    const src = this.src;
+    while (this.pos < src.length) {
+      const c = src[this.pos];
+      if (c === " " || c === "\t" || c === "\r") {
+        this.pos += 1;
+      } else if (c === "\n") {
+        this.endPipeline();
+        this.pos += 1;
+        this.readHeredocBodies();
+      } else if (c === "#") {
+        const start = this.pos;
+        while (this.pos < src.length && src[this.pos] !== "\n") this.pos += 1;
+        this.comments.push([this.base + start, this.base + this.pos]);
+      } else if (c === ")") {
+        this.pos += 1;
+        if (this.parenDepth === 0 && untilParen) {
+          this.endPipeline();
+          return { script: this.finish(), end: this.pos };
+        }
+        if (this.parenDepth > 0) this.parenDepth -= 1;
+        this.endPipeline();
+      } else if (c === "(") {
+        this.pos += 1;
+        this.parenDepth += 1;
+        this.endPipeline();
+      } else if (this.tryRedirect()) {
+        // handled
+      } else if (this.startsWith("<(") || this.startsWith(">(")) {
+        this.words.push(this.readWord());
+      } else if (this.startsWith("||") || this.startsWith("&&") || this.startsWith(";;") || this.startsWith(";&")) {
+        this.pos += 2;
+        this.endPipeline();
+      } else if (this.startsWith("|&") || c === "|") {
+        this.pos += c === "|" && src[this.pos + 1] === "&" ? 2 : 1;
+        this.endCommand();
+      } else if (c === ";" || c === "&") {
+        this.pos += 1;
+        this.endPipeline();
+      } else {
+        this.words.push(this.readWord());
+      }
+    }
+    if (untilParen) throw new ShellParseError("unterminated substitution");
+    if (this.pendingHeredocs.length) this.readHeredocBodies();
+    this.endPipeline();
+    return { script: this.finish(), end: this.pos };
+  }
+
+  private finish(): ShellScript {
+    return { pipelines: this.pipelines, comments: this.comments };
+  }
+
+  private startsWith(token: string): boolean {
+    return this.src.startsWith(token, this.pos);
+  }
+
+  private endCommand(): void {
+    if (this.words.length || this.redirects.length) {
+      this.commands.push({ words: this.words, redirects: this.redirects });
+    }
+    this.words = [];
+    this.redirects = [];
+  }
+
+  private endPipeline(): void {
+    this.endCommand();
+    if (this.commands.length) this.pipelines.push({ commands: this.commands });
+    this.commands = [];
+  }
+
+  private tryRedirect(): boolean {
+    const src = this.src;
+    let cursor = this.pos;
+    while (cursor < src.length && /[0-9]/.test(src[cursor])) cursor += 1;
+    if (src.startsWith("<(", cursor) || src.startsWith(">(", cursor)) return false;
+    const op = REDIRECT_OPS.find((candidate) => src.startsWith(candidate, cursor));
+    if (!op) return false;
+    this.pos = cursor + op.length;
+    this.skipBlanks();
+    const redirect: ShellRedirect = { op };
+    if (op === "<<" || op === "<<-") {
+      const delimiterWord = this.readWord();
+      const raw = src.slice(delimiterWord.start - this.base, delimiterWord.end - this.base);
+      this.pendingHeredocs.push({
+        delimiter: delimiterWord.value,
+        stripTabs: op === "<<-",
+        quoted: /['"\\]/.test(raw),
+        redirect,
+      });
+    } else {
+      if (this.pos >= src.length || WORD_BREAK.has(src[this.pos])) {
+        throw new ShellParseError("redirect without target");
+      }
+      redirect.target = this.readWord();
+    }
+    this.redirects.push(redirect);
+    return true;
+  }
+
+  private skipBlanks(): void {
+    while (this.pos < this.src.length && (this.src[this.pos] === " " || this.src[this.pos] === "\t")) {
+      this.pos += 1;
+    }
+  }
+
+  private readHeredocBodies(): void {
+    const src = this.src;
+    for (const pending of this.pendingHeredocs) {
+      const start = this.pos;
+      let end = src.length;
+      let next = src.length;
+      while (this.pos < src.length) {
+        const lineEnd = src.indexOf("\n", this.pos);
+        const stop = lineEnd === -1 ? src.length : lineEnd;
+        let line = src.slice(this.pos, stop);
+        if (pending.stripTabs) line = line.replace(/^\t+/, "");
+        if (line === pending.delimiter) {
+          end = this.pos;
+          next = lineEnd === -1 ? src.length : lineEnd + 1;
+          break;
+        }
+        this.pos = lineEnd === -1 ? src.length : lineEnd + 1;
+      }
+      if (next === src.length && end === src.length) end = src.length;
+      const body = src.slice(start, end);
+      pending.redirect.heredoc = {
+        body,
+        start: this.base + start,
+        end: this.base + end,
+        quoted: pending.quoted,
+        substitutions: pending.quoted ? [] : expansionsIn(body, this.base + start, this.depth),
+      };
+      this.pos = next;
+    }
+    this.pendingHeredocs = [];
+  }
+
+  private readWord(): ShellWord {
+    const src = this.src;
+    const start = this.pos;
+    let value = "";
+    const substitutions: ShellScript[] = [];
+    while (this.pos < src.length) {
+      const c = src[this.pos];
+      if ((c === "<" || c === ">") && src[this.pos + 1] === "(") {
+        const inner = this.readNested(this.pos + 2);
+        substitutions.push(inner.script);
+        value += src.slice(this.pos, inner.end);
+        this.pos = inner.end;
+        continue;
+      }
+      if (WORD_BREAK.has(c)) break;
+      if (c === "\\") {
+        if (this.pos + 1 < src.length) value += src[this.pos + 1];
+        this.pos += 2;
+      } else if (c === "'") {
+        const close = src.indexOf("'", this.pos + 1);
+        if (close === -1) throw new ShellParseError("unterminated single quote");
+        value += src.slice(this.pos + 1, close);
+        this.pos = close + 1;
+      } else if (c === "$" && src[this.pos + 1] === "'") {
+        value += this.readAnsiC();
+      } else if (c === "\"" || (c === "$" && src[this.pos + 1] === "\"")) {
+        this.pos += c === "$" ? 2 : 1;
+        value += this.readDoubleQuoted(substitutions);
+      } else if (c === "$" || c === "`") {
+        value += this.readExpansion(substitutions);
+      } else {
+        value += c;
+        this.pos += 1;
+      }
+    }
+    return { value, start: this.base + start, end: this.base + this.pos, substitutions };
+  }
+
+  private readAnsiC(): string {
+    const src = this.src;
+    this.pos += 2;
+    let out = "";
+    while (this.pos < src.length && src[this.pos] !== "'") {
+      const c = src[this.pos];
+      if (c !== "\\") {
+        out += c;
+        this.pos += 1;
+        continue;
+      }
+      const next = src[this.pos + 1] ?? "";
+      const simple: Record<string, string> = {
+        n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v",
+        "\\": "\\", "'": "'", "\"": "\"", "?": "?",
+      };
+      if (next in simple) {
+        out += simple[next];
+        this.pos += 2;
+      } else if (next === "x") {
+        const hex = /^[0-9a-fA-F]{1,2}/.exec(src.slice(this.pos + 2))?.[0] ?? "";
+        out += hex ? String.fromCharCode(parseInt(hex, 16)) : "\\x";
+        this.pos += 2 + hex.length;
+      } else if (next === "u" || next === "U") {
+        const hex = new RegExp(`^[0-9a-fA-F]{1,${next === "u" ? 4 : 8}}`).exec(src.slice(this.pos + 2))?.[0] ?? "";
+        out += hex ? String.fromCodePoint(parseInt(hex, 16)) : `\\${next}`;
+        this.pos += 2 + hex.length;
+      } else if (/[0-7]/.test(next)) {
+        const oct = /^[0-7]{1,3}/.exec(src.slice(this.pos + 1))?.[0] ?? "";
+        out += String.fromCharCode(parseInt(oct, 8));
+        this.pos += 1 + oct.length;
+      } else {
+        out += `\\${next}`;
+        this.pos += 2;
+      }
+    }
+    if (this.pos >= src.length) throw new ShellParseError("unterminated quote");
+    this.pos += 1;
+    return out;
+  }
+
+  private readDoubleQuoted(substitutions: ShellScript[]): string {
+    const src = this.src;
+    let out = "";
+    while (this.pos < src.length && src[this.pos] !== "\"") {
+      const c = src[this.pos];
+      if (c === "\\") {
+        const next = src[this.pos + 1];
+        if (next !== undefined && "$`\"\\\n".includes(next)) {
+          out += next === "\n" ? "" : next;
+        } else {
+          out += `\\${next ?? ""}`;
+        }
+        this.pos += 2;
+      } else if (c === "$" || c === "`") {
+        out += this.readExpansion(substitutions);
+      } else {
+        out += c;
+        this.pos += 1;
+      }
+    }
+    if (this.pos >= src.length) throw new ShellParseError("unterminated double quote");
+    this.pos += 1;
+    return out;
+  }
+
+  /** Reads $..., ${...}, $(...), $((...)) or `...` starting at this.pos; returns its source text. */
+  private readExpansion(substitutions: ShellScript[]): string {
+    const src = this.src;
+    const start = this.pos;
+    if (src[this.pos] === "`") {
+      let raw = "";
+      let cursor = this.pos + 1;
+      while (cursor < src.length && src[cursor] !== "`") {
+        if (src[cursor] === "\\" && cursor + 1 < src.length && "$`\\".includes(src[cursor + 1])) {
+          raw += src[cursor + 1];
+          cursor += 2;
+        } else {
+          raw += src[cursor];
+          cursor += 1;
+        }
+      }
+      if (cursor >= src.length) throw new ShellParseError("unterminated backquote");
+      substitutions.push(parseShell(raw, this.base + this.pos + 1, this.depth + 1));
+      this.pos = cursor + 1;
+      return src.slice(start, this.pos);
+    }
+    if (src.startsWith("$((", this.pos)) {
+      let depth = 0;
+      let cursor = this.pos + 1;
+      for (; cursor < src.length; cursor += 1) {
+        if (src[cursor] === "(") depth += 1;
+        else if (src[cursor] === ")") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      if (cursor >= src.length) throw new ShellParseError("unterminated arithmetic");
+      // Arithmetic can itself contain command substitutions.
+      substitutions.push(...expansionsIn(src.slice(this.pos + 3, cursor - 1), this.base + this.pos + 3, this.depth));
+      this.pos = cursor + 1;
+      return src.slice(start, this.pos);
+    }
+    if (src.startsWith("$(", this.pos)) {
+      const inner = this.readNested(this.pos + 2);
+      substitutions.push(inner.script);
+      this.pos = inner.end;
+      return src.slice(start, this.pos);
+    }
+    if (src.startsWith("${", this.pos)) {
+      this.pos += 2;
+      let depth = 1;
+      while (this.pos < src.length && depth > 0) {
+        const c = src[this.pos];
+        if (c === "}") {
+          depth -= 1;
+          this.pos += 1;
+        } else if (c === "$" && src[this.pos + 1] === "{") {
+          depth += 1;
+          this.pos += 2;
+        } else if (c === "$" || c === "`") {
+          this.readExpansion(substitutions);
+        } else if (c === "'") {
+          const close = src.indexOf("'", this.pos + 1);
+          if (close === -1) throw new ShellParseError("unterminated single quote");
+          this.pos = close + 1;
+        } else if (c === "\"") {
+          this.pos += 1;
+          this.readDoubleQuoted(substitutions);
+        } else if (c === "\\") {
+          this.pos += 2;
+        } else {
+          this.pos += 1;
+        }
+      }
+      if (depth > 0) throw new ShellParseError("unterminated parameter expansion");
+      return src.slice(start, this.pos);
+    }
+    this.pos += 1;
+    return "$";
+  }
+
+  /** Scans the whole input as double-quote-like text and returns its substitutions. */
+  collectExpansions(): ShellScript[] {
+    const found: ShellScript[] = [];
+    while (this.pos < this.src.length) {
+      const c = this.src[this.pos];
+      if (c === "\\") this.pos += 2;
+      else if (c === "$" || c === "`") this.readExpansion(found);
+      else this.pos += 1;
+    }
+    return found;
+  }
+
+  private readNested(innerStart: number): { script: ShellScript; end: number } {
+    const nested = new Parser(this.src, this.base, this.depth + 1);
+    nested.pos = innerStart;
+    return nested.parse(true);
+  }
+}
+
+/** Finds command substitutions in text that the shell expands like a double-quoted string (unquoted heredocs, arithmetic). */
+function expansionsIn(text: string, base: number, depth: number): ShellScript[] {
+  return new Parser(text, base, depth).collectExpansions();
+}
+
+/** Parses a shell command line. `offset` is added to every recorded position. */
+export function parseShell(source: string, offset = 0, depth = 0): ShellScript {
+  return new Parser(source, offset, depth).parse(false).script;
+}
