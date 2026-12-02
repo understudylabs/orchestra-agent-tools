@@ -85,14 +85,21 @@ aliases), the runtime applies a small app-owned command guard:
 The guard covers high-confidence destructive filesystem, disk, process, Git,
 database, infrastructure, cloud-delete, and remote-script-pipe patterns, and
 rejects options that make an allowed tool start another program (for example
-`rg --pre` or `git -c core.pager=...`). It parses common shell syntax
+`rg --pre`, `git -c core.pager=...` or a `GIT_PAGER`/`PAGER` value that is not a
+plain pager such as `cat` or `less`). It also blocks writes to credential, SSH,
+shell startup, Git config, scheduler and system locations (for example
+`~/.ssh/**`, `~/.bashrc`, `~/.aws/**`, `/etc/**`, `/usr/**`), whether the write
+is a redirect or the destination of `tee`, `dd of=`, `cp`, `mv`, `install` or
+`ln`; it resolves `~`, `$HOME`, quoting, `..` segments and earlier `cd`
+commands to do so. Writes in the workspace, `/tmp` and `/dev/null` stay
+allowed. It parses common shell syntax
 (quoting, redirects, chains, heredocs, substitutions, simple `{a,b}` brace
 lists, and wrappers such as `sudo`, `env`, `xargs` and `sh -c`) and checks the
 commands it finds. A line it cannot parse is blocked, and so is a program name
 that is quoted, escaped or built from an expansion, because the guard cannot
 tell which program it names. It is a best-effort
 check, not a full shell: it does not evaluate variables, aliases or functions
-defined earlier, nested brace or sequence expansion, or resolve paths, and it
+defined earlier, nested brace or sequence expansion, or follow symlinks, and it
 is not a sandbox. Before arbitrary shell access becomes a public
 feature, add an explicit consent flow bound to the exact command hash, a scoped
 working directory, environment filtering, execution timeouts, and output caps.

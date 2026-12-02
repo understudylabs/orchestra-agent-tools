@@ -37,7 +37,11 @@ export type ShellCommand = {
   /** Words of a `case` pattern (`a|b)`); they are matched, not run. */
   casePattern?: boolean;
 };
-export type ShellPipeline = { commands: ShellCommand[] };
+export type ShellPipeline = {
+  commands: ShellCommand[];
+  /** How many `( ... )` subshells enclose the pipeline. */
+  subshellDepth: number;
+};
 export type ShellScript = {
   pipelines: ShellPipeline[];
   /** Spans of comments, as [start, end) offsets. */
@@ -133,8 +137,9 @@ class Parser {
           this.endPipeline();
           return { script: this.finish(), end: this.pos };
         }
-        if (this.parenDepth > 0) this.parenDepth -= 1;
+        // The commands before `)` belong to the subshell it closes.
         this.endPipeline();
+        if (this.parenDepth > 0) this.parenDepth -= 1;
       } else if (c === "(") {
         this.pos += 1;
         this.parenDepth += 1;
@@ -189,7 +194,7 @@ class Parser {
 
   private endPipeline(): void {
     this.endCommand();
-    if (this.commands.length) this.pipelines.push({ commands: this.commands });
+    if (this.commands.length) this.pipelines.push({ commands: this.commands, subshellDepth: this.parenDepth });
     this.commands = [];
   }
 
