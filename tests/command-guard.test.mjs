@@ -531,3 +531,37 @@ test("command guard treats pager variables like the git pager setting", () => {
     assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
   }
 });
+
+test("command guard keeps every directory a cd may leave the shell in", () => {
+  expectBlocked([
+    ["bash -c 'cd /etc; true || cd /tmp; echo x > hosts'", "filesystem.sensitive-path-write"],
+    ["cd /etc && cd /missing; echo x > hosts", "filesystem.sensitive-path-write"],
+    ["eval 'cd ~'; echo x >> .bashrc", "filesystem.sensitive-path-write"],
+    ["{ cd ~; }; echo x >> .bashrc", "filesystem.sensitive-path-write"],
+  ]);
+});
+
+test("command guard does not carry a cd out of child shells, subshells, or pipeline stages", () => {
+  for (const command of [
+    "bash -c 'cd ~ && pwd'; printf x > .npmrc",
+    "sh -c 'cd /etc'; echo x > hosts",
+    "(cd ~ && ls); (printf x > .npmrc)",
+    "(cd ~) ; echo x >> .bashrc",
+    "cd ~ | cat; printf x > .npmrc",
+  ]) {
+    assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
+  }
+});
+
+test("command guard keeps the source path for cp --parents", () => {
+  expectBlocked([
+    ["cp --parents etc/hosts /", "filesystem.sensitive-path-write"],
+    ["cp --parents .ssh/authorized_keys ~", "filesystem.sensitive-path-write"],
+  ]);
+  assert.equal(ruleFor("cp --parents src/a.ts dist"), "allow");
+});
+
+test("command guard reads bracketed file names that are not valid patterns literally", () => {
+  assert.equal(ruleFor("printf x > \"$HOME/report[2026-01].txt\""), "allow");
+  assert.equal(ruleFor("printf x > \"reports/[z-a].txt\""), "allow");
+});

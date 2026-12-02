@@ -402,6 +402,7 @@ const HOME_A = "\u0000home";
 const HOME_B = "\u0000user";
 const HOME: GuardPath = ["/", HOME_A, HOME_B];
 const START: GuardPath = ["."];
+const MAX_CWDS = 16;
 
 /** Files and directories that a command should not write to. `**` matches the directory itself and everything below it. */
 const SENSITIVE_HOME_PATHS = [
@@ -442,7 +443,12 @@ function globToRegExp(glob: string): RegExp | undefined {
       }
     } else source += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
-  return new RegExp(`^${source}$`, "i");
+  try {
+    return new RegExp(`^${source}$`, "i");
+  } catch {
+    // Not a valid pattern (for example an out-of-order range): compare it literally.
+    return undefined;
+  }
 }
 
 function segmentMatches(target: string, pattern: string): boolean {
@@ -526,9 +532,10 @@ const COPY_VALUE_OPTIONS: Record<string, Set<string>> = {
 };
 
 /** For cp, mv, ln and install: the destination and the sources. */
-function copyOperands(name: string, args: string[]): { destinations: string[]; sources: string[] } {
+function copyOperands(name: string, args: string[]): { destinations: string[]; sources: string[]; parents: boolean } {
   const takesValue = COPY_VALUE_OPTIONS[name];
   const operands: string[] = [];
+  let parents = false;
   let targetDirectory: string | undefined;
   let directoriesOnly = false;
   let ended = false;
@@ -545,12 +552,15 @@ function copyOperands(name: string, args: string[]): { destinations: string[]; s
     const target = longValue(arg, "--target-directory", args, i) ?? (arg === "-t" ? args[i + 1] : /^-t./.test(arg) ? arg.slice(2) : undefined);
     if (target !== undefined) targetDirectory = target;
     if (name === "install" && (arg === "-d" || arg === "--directory")) directoriesOnly = true;
+    if (name === "cp" && arg === "--parents") parents = true;
     if (takesValue.has(arg)) i += 1;
   }
-  if (directoriesOnly) return { destinations: operands, sources: [] };
-  if (targetDirectory !== undefined) return { destinations: [targetDirectory], sources: operands };
-  if (operands.length < 2) return { destinations: name === "ln" ? operands : [], sources: name === "ln" ? [] : operands };
-  return { destinations: [operands[operands.length - 1]], sources: operands.slice(0, -1) };
+  if (directoriesOnly) return { destinations: operands, sources: [], parents };
+  if (targetDirectory !== undefined) return { destinations: [targetDirectory], sources: operands, parents };
+  if (operands.length < 2) {
+    return { destinations: name === "ln" ? operands : [], sources: name === "ln" ? [] : operands, parents };
+  }
+  return { destinations: [operands[operands.length - 1]], sources: operands.slice(0, -1), parents };
 }
 
 /** Pager commands that only display text: the value of PAGER, GIT_PAGER, core.pager and similar settings. */
@@ -580,8 +590,12 @@ type ArgvResult = {
 class Analysis {
   constructor(private readonly source: string) {}
 
-  /** The directory commands run in, as far as `cd` lets the guard follow it. */
-  private cwd: GuardPath = START;
+  /**
+   * Every directory the current command may run in. A `cd` adds its target
+   * rather than replacing the set, because it may be skipped (`a || cd x`)
+   * or fail.
+   */
+  private cwds: GuardPath[] = [START];
 
   /** Source text of the arguments of the program currently being checked, when known. */
   private currentRawArgs: Array<string | undefined> | undefined;
@@ -596,14 +610,21 @@ class Analysis {
     this.findings.add(id);
   }
 
-  /** Parses a string the shell would run as a command line and checks it. */
-  nestedScript(text: string, depth: number): void {
+  /**
+   * Parses a string the shell would run as a command line and checks it.
+   * It runs in a child process unless `sameShell` is set (eval), so its `cd`
+   * commands do not change the directory of later commands.
+   */
+  nestedScript(text: string, depth: number, sameShell = false): void {
     this.allTextOnly = false;
     this.extraTexts.push(text);
+    const cwds = this.cwds;
     try {
       this.script(parseShell(text, 0, depth), depth, false);
     } catch (error) {
       this.add(parseFailureRule(error));
+    } finally {
+      if (!sameShell) this.cwds = cwds;
     }
   }
 
@@ -617,13 +638,24 @@ class Analysis {
         }
       }
     }
-    // A `cd` inside a subshell does not change the directory outside it.
-    const cwdOutside: GuardPath[] = [];
-    let subshellDepth = 0;
+    // A `cd` inside a `( ... )` subshell does not change the directory outside it.
+    let open: number[] = [];
+    const cwdsOutside: GuardPath[][] = [];
     for (const pipeline of script.pipelines) {
-      while (subshellDepth < pipeline.subshellDepth) cwdOutside[subshellDepth++] = this.cwd;
-      while (subshellDepth > pipeline.subshellDepth) this.cwd = cwdOutside[--subshellDepth];
-      const pipelineNames = pipeline.commands.map((command) => this.command(command, depth, topLevel));
+      let shared = 0;
+      while (shared < open.length && open[shared] === pipeline.subshells[shared]) shared += 1;
+      if (shared < open.length) this.cwds = cwdsOutside[shared];
+      cwdsOutside.length = shared;
+      for (let i = shared; i < pipeline.subshells.length; i += 1) cwdsOutside[i] = this.cwds;
+      open = pipeline.subshells;
+      // Each stage of a multi-command pipeline runs in its own subshell.
+      const before = this.cwds;
+      const isolated = pipeline.commands.length > 1;
+      const pipelineNames = pipeline.commands.map((command) => {
+        const stageNames = this.command(command, depth, topLevel);
+        if (isolated) this.cwds = before;
+        return stageNames;
+      });
       pipelineNames.forEach((set) => set.forEach((name) => names.add(name)));
       // A download piped into a shell later in the same pipeline.
       const fetchAt = pipelineNames.findIndex((set) => [...set].some((name) => FETCHERS.has(name)));
@@ -636,11 +668,11 @@ class Analysis {
 
   /** Checks a command or process substitution, which runs in its own subshell. */
   private substitution(sub: ShellScript, depth: number): Set<string> {
-    const cwd = this.cwd;
+    const cwds = this.cwds;
     try {
       return this.script(sub, depth + 1, false);
     } finally {
-      this.cwd = cwd;
+      this.cwds = cwds;
     }
   }
 
@@ -720,19 +752,20 @@ class Analysis {
 
   /** Records a write to a file at `target`, a word after quote removal. */
   private writeTarget(target: string): void {
-    if (isSensitivePath(resolvePath(target, this.cwd))) this.add("filesystem.sensitive-path-write");
+    if (this.cwds.some((cwd) => isSensitivePath(resolvePath(target, cwd)))) this.add("filesystem.sensitive-path-write");
   }
 
-  /** Follows `cd`, so later relative paths resolve against the new directory. */
+  /** Follows `cd`, so later relative paths also resolve against the new directory. */
   private changeDirectory(name: string, args: string[]): void {
-    if (name === "popd") {
-      this.cwd = ["?"];
-      return;
-    }
-    const operand = splitOptions(args).operands[0];
-    if (operand === undefined) this.cwd = name === "cd" ? HOME : this.cwd;
-    else if (operand === "-" || /^[+-]\d+$/.test(operand)) this.cwd = ["?"];
-    else this.cwd = resolvePath(operand, this.cwd);
+    const operand = name === "popd" ? "-" : splitOptions(args).operands[0];
+    let added: GuardPath[];
+    if (operand === undefined) added = name === "cd" ? [HOME] : [];
+    else if (operand === "-" || /^[+-]\d+$/.test(operand)) added = [["?"]];
+    else added = this.cwds.map((cwd) => resolvePath(operand, cwd));
+    const next = [...this.cwds];
+    for (const path of added) if (!next.some((known) => known.join("/") === path.join("/"))) next.push(path);
+    // Past a handful of possibilities, an unknown directory stands for the rest.
+    this.cwds = next.length > MAX_CWDS ? [...next.slice(0, MAX_CWDS), ["?"]] : next;
   }
 
   /**
@@ -800,7 +833,7 @@ class Analysis {
         return { names, runner: name, textOnly: false, scriptWords: args.length ? [offset] : [], readsStdin: false };
       }
       if (name === "eval") {
-        this.nestedScript(args.join(" "), depth + 1);
+        this.nestedScript(args.join(" "), depth + 1, true);
         return { names, runner: name, textOnly: false, scriptWords: args.map((_, i) => offset + i), readsStdin: false };
       }
 
@@ -1082,11 +1115,15 @@ class Analysis {
       case "mv":
       case "install":
       case "ln": {
-        const { destinations, sources } = copyOperands(name, args);
+        const { destinations, sources, parents } = copyOperands(name, args);
         for (const destination of destinations) {
           this.writeTarget(destination);
-          // The destination may be a directory: each source then lands inside it under its own name.
-          for (const source of sources) this.writeTarget(`${destination}/${source.split("/").filter(Boolean).pop() ?? ""}`);
+          // The destination may be a directory: each source then lands inside it under its own
+          // name, or under its whole path with `cp --parents`.
+          for (const source of sources) {
+            const kept = parents ? source.replace(/^\/+/, "") : source.split("/").filter(Boolean).pop() ?? "";
+            this.writeTarget(`${destination}/${kept}`);
+          }
         }
         // A link to a sensitive file lets a later write reach it.
         if (name === "ln") for (const source of sources) this.writeTarget(source);

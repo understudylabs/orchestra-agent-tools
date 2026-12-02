@@ -39,8 +39,8 @@ export type ShellCommand = {
 };
 export type ShellPipeline = {
   commands: ShellCommand[];
-  /** How many `( ... )` subshells enclose the pipeline. */
-  subshellDepth: number;
+  /** The `( ... )` subshells that enclose the pipeline, outermost first, each with a number unique within the script. */
+  subshells: number[];
 };
 export type ShellScript = {
   pipelines: ShellPipeline[];
@@ -90,6 +90,9 @@ class Parser {
   private parenDepth = 0;
   /** Paren depth at each open `case`, so `pattern)` is not read as a closing paren. */
   private readonly caseStack: number[] = [];
+  /** Open `( ... )` groups, by number. */
+  private readonly groups: number[] = [];
+  private groupCount = 0;
   private pendingHeredocs: PendingHeredoc[] = [];
   private readonly pipelines: ShellPipeline[] = [];
   private readonly comments: Array<[number, number]> = [];
@@ -139,11 +142,16 @@ class Parser {
         }
         // The commands before `)` belong to the subshell it closes.
         this.endPipeline();
-        if (this.parenDepth > 0) this.parenDepth -= 1;
+        if (this.parenDepth > 0) {
+          this.parenDepth -= 1;
+          this.groups.pop();
+        }
       } else if (c === "(") {
         this.pos += 1;
-        this.parenDepth += 1;
         this.endPipeline();
+        this.parenDepth += 1;
+        this.groupCount += 1;
+        this.groups.push(this.groupCount);
       } else if (this.tryRedirect()) {
         // handled
       } else if (this.startsWith("<(") || this.startsWith(">(")) {
@@ -194,7 +202,7 @@ class Parser {
 
   private endPipeline(): void {
     this.endCommand();
-    if (this.commands.length) this.pipelines.push({ commands: this.commands, subshellDepth: this.parenDepth });
+    if (this.commands.length) this.pipelines.push({ commands: this.commands, subshells: [...this.groups] });
     this.commands = [];
   }
 
