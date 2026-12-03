@@ -565,3 +565,17 @@ test("command guard reads bracketed file names that are not valid patterns liter
   assert.equal(ruleFor("printf x > \"$HOME/report[2026-01].txt\""), "allow");
   assert.equal(ruleFor("printf x > \"reports/[z-a].txt\""), "allow");
 });
+
+test("command guard keeps benchmark spend approval with the operator", () => {
+  expectBlocked([
+    ["orchestra trust approve-spend", "operator.spend-approval"],
+    ["understudy trust approve-spend --request abc", "operator.spend-approval"],
+    ["printf 'yes\\n' | script -qec 'orchestra trust approve-spend' /dev/null", "operator.spend-approval"],
+    ["(sleep 1; echo yes) | script -q /dev/null node dist/bin.js trust approve-spend", "operator.spend-approval"],
+    ["node -e \"require('fs').writeFileSync(process.env.HOME + '/.understudy/spend-approvals.json', '{}')\"", "operator.spend-approval"],
+    ["echo '{}' > ~/.understudy/spend-approvals.json", "filesystem.sensitive-path-write"],
+    ["UNDERSTUDY_SPEND_APPROVALS_FILE=/tmp/a.json orchestra benchmarks mcp", "operator.spend-approval"],
+  ]);
+  assert.equal(ruleFor("cd ~/.understudy && cp /tmp/x spend-a*.json"), "filesystem.sensitive-path-write");
+  assert.equal(ruleFor("orchestra trust show"), "allow");
+});

@@ -46,7 +46,13 @@ import { planPrimeRun, planProviderAwarePrimeRun, primeExecutionCoverage } from 
 import { formatRegradeDelta, regradeRuns } from "./regrade.js";
 import { globalConfigDir } from "./config/paths.js";
 import { raiseTrustHint, readTrustPosture, trustAtLeast, type TrustPosture } from "./config/trust.js";
-import { consumeSpendApproval, findSpendApproval, recordPendingSpendRequest } from "./config/spend-approval.js";
+import {
+  consumeSpendApproval,
+  findSpendApproval,
+  recordPendingSpendRequest,
+  restoreSpendApproval,
+  type SpendApproval,
+} from "./config/spend-approval.js";
 import { COST_PER_MTOKEN } from "./trace-author.js";
 
 type Obj = Record<string, unknown>;
@@ -1278,6 +1284,24 @@ export function spendGuardArgs(toolName: string, input: unknown): Obj {
 }
 
 /**
+ * What an operator approval is bound to: the guarded arguments plus the
+ * benchmark directory the slug resolves to in this process, so an approval
+ * for one benchmark cannot be used on another with the same slug.
+ */
+export function spendRequestIdentity(toolName: string, input: unknown): Obj {
+  const args = spendGuardArgs(toolName, input);
+  let benchmarkDir: string | null = null;
+  if (typeof args.slug === "string") {
+    try {
+      benchmarkDir = getEntry(args.slug)?.dir ?? null;
+    } catch {
+      /* unresolvable slug: bound to "no directory" */
+    }
+  }
+  return { ...args, benchmark_dir: benchmarkDir };
+}
+
+/**
  * A trivial queue_run (exactly one candidate arm, one rollout per task, an
  * explicit task list, no incumbent arm) is a cheap targeted probe and is
  * allowed without approval. Anything wider is spend-adjacent once an
@@ -1388,7 +1412,7 @@ export function classifyBenchmarkToolCall(
           : `Trust posture ${posture.level}: updating experiment approval/status/verdict state (spend-gate-adjacent). Recorded in experiments.jsonl (append-only, reversible with a later line).`,
     };
   }
-  if (findSpendApproval(toolName, args)) {
+  if (findSpendApproval(toolName, spendRequestIdentity(toolName, input))) {
     return { decision: "allow", notice: OPERATOR_APPROVAL_NOTICE, approved: true };
   }
   return SPEND_BLOCKS[gate];
@@ -1407,25 +1431,40 @@ export function benchmarkGuardBlockMessage(
 /**
  * Enforce the guard for one call. A blocked request is recorded as pending
  * so the operator can review it; a call allowed by a one-time operator
- * approval uses that approval up.
+ * approval uses that approval up and returns it, so the caller can put it
+ * back with restoreSpendApproval when the call then fails.
  */
 export function enforceBenchmarkToolCall(
   toolName: string,
   input: unknown,
   posture?: TrustPosture,
-): { notice?: string } {
+): { notice?: string; approval?: SpendApproval } {
   const decision = classifyBenchmarkToolCall(toolName, input, posture);
-  const args = spendGuardArgs(toolName, input);
+  const identity = spendRequestIdentity(toolName, input);
   if (decision.decision === "block") {
-    recordPendingSpendRequest(toolName, args);
+    recordPendingSpendRequest(toolName, identity);
     throw new ToolError(benchmarkGuardBlockMessage(decision));
   }
-  if (decision.approved && !consumeSpendApproval(toolName, args)) {
-    const gate = spendGateFor(toolName, args);
-    recordPendingSpendRequest(toolName, args);
-    throw new ToolError(benchmarkGuardBlockMessage(SPEND_BLOCKS[gate ?? "queue_run"]));
+  if (decision.approved) {
+    const approval = consumeSpendApproval(toolName, identity);
+    if (!approval) {
+      recordPendingSpendRequest(toolName, identity);
+      const gate = spendGateFor(toolName, spendGuardArgs(toolName, input));
+      throw new ToolError(benchmarkGuardBlockMessage(SPEND_BLOCKS[gate ?? "queue_run"]));
+    }
+    return { notice: decision.notice, approval };
   }
   return decision.notice ? { notice: decision.notice } : {};
+}
+
+/** Dispatch a guarded call; an approval used by a call that fails is put back. */
+export function dispatchWithApproval<T>(approval: SpendApproval | undefined, call: () => T): T {
+  try {
+    return call();
+  } catch (error) {
+    if (approval) restoreSpendApproval(approval);
+    throw error;
+  }
 }
 
 const POSTURE_CAVEAT =
@@ -1456,8 +1495,8 @@ export async function runBenchmarksMcpServer(extraRoots: string[]): Promise<void
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const { name, arguments: args = {} } = req.params;
     try {
-      const { notice } = enforceBenchmarkToolCall(name, args);
-      const result = callBenchmarksTool(name, asObject(args));
+      const { notice, approval } = enforceBenchmarkToolCall(name, args);
+      const result = dispatchWithApproval(approval, () => callBenchmarksTool(name, asObject(args)));
       const content = [{ type: "text", text: JSON.stringify(result, null, 2) }];
       // Posture notices are VISIBLE by contract: the one-line notice rides ahead of the payload.
       return { content: notice ? [{ type: "text", text: notice }, ...content] : content };

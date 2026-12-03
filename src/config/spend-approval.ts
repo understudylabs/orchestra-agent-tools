@@ -12,7 +12,16 @@
  * identical request is made again. Tool arguments never carry consent.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { globalConfigDir } from "./paths.js";
 
@@ -23,7 +32,9 @@ export const SPEND_APPROVAL_TTL_MS = 15 * 60 * 1000;
 /** Pending requests older than this are dropped. */
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PENDING = 20;
-const MAX_SUMMARY_CHARS = 2_000;
+/** How long to wait for the file lock, and when a left-over lock counts as stale. */
+const LOCK_WAIT_MS = 5_000;
+const LOCK_STALE_MS = 30_000;
 
 export type PendingSpendRequest = {
   digest: string;
@@ -106,6 +117,41 @@ function readFile(env: NodeJS.ProcessEnv, now: Date): SpendApprovalsFile {
   return { schema_version: SPEND_APPROVALS_SCHEMA, pending, approvals };
 }
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Run one read-modify-write of the approvals file under an exclusive lock
+ * file, so concurrent processes cannot both use one approval or undo each
+ * other's writes.
+ */
+function withLock<T>(env: NodeJS.ProcessEnv, fn: () => T): T {
+  const lock = `${spendApprovalsPath(env)}.lock`;
+  mkdirSync(dirname(lock), { recursive: true });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true });
+      } catch {
+        /* lock released meanwhile */
+      }
+      if (Date.now() > deadline) throw new Error(`spend approvals file is locked (${lock})`);
+      sleepSync(25);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
 function writeFile(file: SpendApprovalsFile, env: NodeJS.ProcessEnv): void {
   const path = spendApprovalsPath(env);
   mkdirSync(dirname(path), { recursive: true });
@@ -126,18 +172,20 @@ export function recordPendingSpendRequest(
   now: () => Date = () => new Date(),
 ): PendingSpendRequest {
   const at = now();
-  const file = readFile(env, at);
   const digest = spendRequestDigest(tool, args);
-  const summary = `${tool} ${JSON.stringify(canonical(args))}`;
+  // The full request, never truncated: the operator approves what they see.
   const entry: PendingSpendRequest = {
     digest,
     tool,
-    summary: summary.length > MAX_SUMMARY_CHARS ? `${summary.slice(0, MAX_SUMMARY_CHARS)}…` : summary,
+    summary: `${tool} ${JSON.stringify(canonical(args))}`,
     requested_at: at.toISOString(),
   };
-  file.pending = [entry, ...file.pending.filter((p) => p.digest !== digest)].slice(0, MAX_PENDING);
-  writeFile(file, env);
-  return entry;
+  return withLock(env, () => {
+    const file = readFile(env, at);
+    file.pending = [entry, ...file.pending.filter((p) => p.digest !== digest)].slice(0, MAX_PENDING);
+    writeFile(file, env);
+    return entry;
+  });
 }
 
 /** Pending requests, newest first. */
@@ -158,20 +206,22 @@ export function issueSpendApproval(
   now: () => Date = () => new Date(),
 ): SpendApproval {
   const at = now();
-  const file = readFile(env, at);
-  const pending = file.pending.find((p) => p.digest === digest);
-  if (!pending) throw new Error("no pending spend request with that id");
-  const approval: SpendApproval = {
-    token: randomBytes(16).toString("hex"),
-    digest,
-    tool: pending.tool,
-    issued_at: at.toISOString(),
-    expires_at: new Date(at.getTime() + SPEND_APPROVAL_TTL_MS).toISOString(),
-  };
-  file.pending = file.pending.filter((p) => p.digest !== digest);
-  file.approvals = [...file.approvals.filter((a) => a.digest !== digest), approval];
-  writeFile(file, env);
-  return approval;
+  return withLock(env, () => {
+    const file = readFile(env, at);
+    const pending = file.pending.find((p) => p.digest === digest);
+    if (!pending) throw new Error("no pending spend request with that id");
+    const approval: SpendApproval = {
+      token: randomBytes(16).toString("hex"),
+      digest,
+      tool: pending.tool,
+      issued_at: at.toISOString(),
+      expires_at: new Date(at.getTime() + SPEND_APPROVAL_TTL_MS).toISOString(),
+    };
+    file.pending = file.pending.filter((p) => p.digest !== digest);
+    file.approvals = [...file.approvals.filter((a) => a.digest !== digest), approval];
+    writeFile(file, env);
+    return approval;
+  });
 }
 
 /** The unexpired approval for this exact request, if any (does not consume it). */
@@ -192,11 +242,31 @@ export function consumeSpendApproval(
   env: NodeJS.ProcessEnv = process.env,
   now: () => Date = () => new Date(),
 ): SpendApproval | null {
-  const file = readFile(env, now());
   const digest = spendRequestDigest(tool, args);
-  const approval = file.approvals.find((a) => a.digest === digest && a.tool === tool) ?? null;
-  if (!approval) return null;
-  file.approvals = file.approvals.filter((a) => a.token !== approval.token);
-  writeFile(file, env);
-  return approval;
+  return withLock(env, () => {
+    const file = readFile(env, now());
+    const approval = file.approvals.find((a) => a.digest === digest && a.tool === tool) ?? null;
+    if (!approval) return null;
+    file.approvals = file.approvals.filter((a) => a.token !== approval.token);
+    writeFile(file, env);
+    return approval;
+  });
+}
+
+/**
+ * Put back an approval whose call failed before it changed anything (for
+ * example a request the queue rejected), so the operator's approval is not
+ * lost. It keeps its original expiry.
+ */
+export function restoreSpendApproval(
+  approval: SpendApproval,
+  env: NodeJS.ProcessEnv = process.env,
+  now: () => Date = () => new Date(),
+): void {
+  withLock(env, () => {
+    const file = readFile(env, now());
+    if (Date.parse(approval.expires_at) <= now().getTime()) return;
+    file.approvals = [...file.approvals.filter((a) => a.token !== approval.token), approval];
+    writeFile(file, env);
+  });
 }

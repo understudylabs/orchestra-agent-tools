@@ -45,13 +45,20 @@ import {
   BENCHMARKS_TOOLS,
   OPERATOR_APPROVAL_NOTICE,
   callBenchmarksTool,
+  dispatchWithApproval,
   spendGuardArgs,
+  spendRequestIdentity,
 } from "../../benchmarks-mcp.js";
 import { getEntry } from "../../benchmark-hub-core.js";
 import { deriveRigorReport } from "../../rigor-report.js";
 import { COST_PER_MTOKEN } from "../../trace-author.js";
 import { raiseTrustHint, readTrustPosture, trustAtLeast, type TrustPosture } from "../../config/trust.js";
-import { consumeSpendApproval, findSpendApproval, recordPendingSpendRequest } from "../../config/spend-approval.js";
+import {
+  consumeSpendApproval,
+  findSpendApproval,
+  recordPendingSpendRequest,
+  type SpendApproval,
+} from "../../config/spend-approval.js";
 import { globalConfigDir } from "../../config/paths.js";
 
 /**
@@ -228,7 +235,7 @@ export function classifyBenchmarkToolCall(
           : `Trust posture ${posture.level}: updating experiment approval/status/verdict state (spend-gate-adjacent). Recorded in experiments.jsonl (append-only, reversible with a later line).`,
     };
   }
-  if (findSpendApproval(toolName, args)) {
+  if (findSpendApproval(toolName, spendRequestIdentity(toolName, input))) {
     return { decision: "allow", notice: OPERATOR_APPROVAL_NOTICE, approved: true };
   }
   return SPEND_BLOCKS[gate];
@@ -246,28 +253,32 @@ export function benchmarkGuardBlockMessage(
 
 /** Record a blocked request as pending so the operator can review it. */
 function recordBlocked(toolName: string, input: unknown): void {
-  recordPendingSpendRequest(toolName, spendGuardArgs(toolName, input));
+  recordPendingSpendRequest(toolName, spendRequestIdentity(toolName, input));
 }
 
 /**
  * Enforce the guard for one call (the execute path). A blocked request is
  * recorded as pending; a call allowed by a one-time operator approval uses
- * that approval up.
+ * that approval up and returns it, so a failed call can put it back.
  */
 export function enforceBenchmarkToolCall(
   toolName: string,
   input: unknown,
   posture?: TrustPosture,
-): { notice?: string } {
+): { notice?: string; approval?: SpendApproval } {
   const decision = classifyBenchmarkToolCall(toolName, input, posture);
   if (decision.decision === "block") {
     recordBlocked(toolName, input);
     throw new Error(benchmarkGuardBlockMessage(decision));
   }
-  if (decision.approved && !consumeSpendApproval(toolName, spendGuardArgs(toolName, input))) {
-    recordBlocked(toolName, input);
-    const gate = spendGateFor(toolName, spendGuardArgs(toolName, input));
-    throw new Error(benchmarkGuardBlockMessage(SPEND_BLOCKS[gate ?? "queue_run"]));
+  if (decision.approved) {
+    const approval = consumeSpendApproval(toolName, spendRequestIdentity(toolName, input));
+    if (!approval) {
+      recordBlocked(toolName, input);
+      const gate = spendGateFor(toolName, spendGuardArgs(toolName, input));
+      throw new Error(benchmarkGuardBlockMessage(SPEND_BLOCKS[gate ?? "queue_run"]));
+    }
+    return { notice: decision.notice, approval };
   }
   return decision.notice ? { notice: decision.notice } : {};
 }
@@ -320,8 +331,8 @@ export function benchmarkToolDefinitions() {
       description: sharedToolDescription(name),
       parameters: Type.Unsafe(sharedToolSchema(name)),
       async execute(_toolCallId, parameters) {
-        const { notice } = enforceBenchmarkToolCall(name, parameters);
-        const result = toolResult(callBenchmarksTool(name, asObject(parameters)));
+        const { notice, approval } = enforceBenchmarkToolCall(name, parameters);
+        const result = toolResult(dispatchWithApproval(approval, () => callBenchmarksTool(name, asObject(parameters))));
         // Posture notices are VISIBLE by contract: the one-line notice rides
         // ahead of the payload so the model must surface it to the user.
         return notice ? { ...result, content: [{ type: "text" as const, text: notice }, ...result.content] } : result;

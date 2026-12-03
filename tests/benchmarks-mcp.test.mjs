@@ -14,6 +14,7 @@ import {
   classifyBenchmarkToolCall,
   configureBenchmarksMcpRoots,
   enforceBenchmarkToolCall,
+  spendRequestIdentity,
 } from "../dist/benchmarks-mcp.js";
 import { issueSpendApproval, listPendingSpendRequests, spendRequestDigest } from "../dist/config/spend-approval.js";
 import { compileTraceFoundry } from "../dist/trace-foundry.js";
@@ -632,13 +633,31 @@ describe("spend gate", () => {
   it("a one-time operator approval lets the exact recorded request through once", () => {
     const args = { slug: "approval-probe", models: ["a", "b"], tasks: ["t1"] };
     assert.throws(() => enforceBenchmarkToolCall("queue_run", { ...args, confirm: true }, postureAt("local_sandbox")));
-    const digest = spendRequestDigest("queue_run", args);
+    const digest = spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args));
     assert.ok(listPendingSpendRequests().some((p) => p.digest === digest), "blocked request recorded for the operator");
     issueSpendApproval(digest);
     assert.equal(classifyBenchmarkToolCall("queue_run", { ...args, models: ["a", "c"] }, postureAt("local_sandbox")).decision, "block");
     const { notice } = enforceBenchmarkToolCall("queue_run", args, postureAt("local_sandbox"));
     assert.match(notice, /one-time operator approval/);
     assert.throws(() => enforceBenchmarkToolCall("queue_run", args, postureAt("local_sandbox")), /below-posture/);
+  });
+
+  it("an approval is bound to the benchmark directory the slug resolves to", () => {
+    const args = { slug: promotedSlug, models: ["a", "b"], tasks: ["t1"] };
+    const here = spendRequestIdentity("queue_run", args);
+    assert.equal(here.benchmark_dir, promotedDir);
+    const saved = process.env.BENCHMARK_HUB_DATA_DIR;
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "benchmarks-mcp-other-"));
+    try {
+      process.env.BENCHMARK_HUB_DATA_DIR = elsewhere;
+      assert.notEqual(
+        spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args)),
+        spendRequestDigest("queue_run", here),
+      );
+    } finally {
+      process.env.BENCHMARK_HUB_DATA_DIR = saved;
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 });
 

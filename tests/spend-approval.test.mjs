@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -83,5 +83,41 @@ describe("orchestra trust approve-spend", () => {
     const listed = JSON.parse(out.stdout);
     assert.equal(listed.pending.length, 1);
     assert.equal(listed.pending[0].tool, "queue_run");
+  });
+});
+
+describe("concurrent use", () => {
+  it("one approval is used by exactly one of several processes", async () => {
+    const env = envWith("race.json");
+    const args = { slug: "s", models: ["a", "b"] };
+    const { digest } = recordPendingSpendRequest("queue_run", args, env);
+    issueSpendApproval(digest, env);
+    const moduleUrl = new URL("../dist/config/spend-approval.js", import.meta.url).href;
+    const script =
+      `const m = await import(${JSON.stringify(moduleUrl)});` +
+      `process.stdout.write(m.consumeSpendApproval("queue_run", ${JSON.stringify(args)}) ? "used" : "none");`;
+    const runs = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        new Promise((resolve, reject) => {
+          const child = spawn("node", ["--input-type=module", "-e", script], { env: { ...process.env, ...env } });
+          let out = "";
+          child.stdout.on("data", (d) => (out += d));
+          child.on("error", reject);
+          child.on("close", () => resolve(out));
+        }),
+      ),
+    );
+    assert.equal(runs.filter((r) => r === "used").length, 1, JSON.stringify(runs));
+  });
+
+  it("a left-over stale lock does not block for good", () => {
+    const env = envWith("stale.json");
+    const lock = `${env.UNDERSTUDY_SPEND_APPROVALS_FILE}.lock`;
+    fs.writeFileSync(lock, "");
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, old, old);
+    recordPendingSpendRequest("queue_run", { slug: "s" }, env);
+    assert.equal(listPendingSpendRequests(env).length, 1);
+    assert.equal(fs.existsSync(lock), false);
   });
 });

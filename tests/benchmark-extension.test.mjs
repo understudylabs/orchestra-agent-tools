@@ -17,7 +17,7 @@ import {
   queueRunIsTrivial,
 } from "../dist/runtime/conversation/benchmark-extension.js";
 import { piPreinstalledSkillPaths } from "../dist/runtime/conversation/pi-runtime.js";
-import { BENCHMARKS_TOOLS, callBenchmarksTool } from "../dist/benchmarks-mcp.js";
+import { BENCHMARKS_TOOLS, callBenchmarksTool, spendRequestIdentity } from "../dist/benchmarks-mcp.js";
 import { globalConfigDir } from "../dist/config/paths.js";
 import {
   issueSpendApproval,
@@ -243,10 +243,11 @@ describe("one-time operator approval", () => {
 
     // Blocked at the extension boundary; recorded as pending for the operator.
     assert.equal(hook({ toolName: "queue_run", input: { ...args, confirm: true } }).block, true);
-    const digest = spendRequestDigest("queue_run", args);
+    const digest = spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args));
     const pending = listPendingSpendRequests().find((p) => p.digest === digest);
     assert.ok(pending, "blocked request recorded; self-set extra keys do not change its identity");
     assert.match(pending.summary, /model-a/);
+    assert.ok(pending.summary.includes(JSON.stringify(promotedDir)), "the operator sees which benchmark directory");
 
     // The operator answers the prompt (issueSpendApproval is what the prompt calls).
     issueSpendApproval(digest);
@@ -263,6 +264,20 @@ describe("one-time operator approval", () => {
     assert.ok(result.details.run_id);
     // Single use: the identical request is blocked again.
     await assert.rejects(execute("queue_run", args), /benchmark\.queue-run-below-posture/);
+  });
+
+  it("a call that fails validation puts its approval back", async () => {
+    const slug = discoveredSlug();
+    // No task in the dev split matches t1 (a holdout task): the queue rejects it.
+    const args = { slug, models: ["model-a", "model-b"], tasks: ["t1"], split: "dev" };
+    await assert.rejects(execute("queue_run", args), /below-posture/);
+    issueSpendApproval(spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args)));
+    await assert.rejects(execute("queue_run", args), (error) => !/below-posture/.test(error.message));
+    assert.equal(
+      classifyBenchmarkToolCall("queue_run", args, postureAt("local_sandbox")).approved,
+      true,
+      "approval still available after the failed call",
+    );
   });
 
   it("issuing an approval requires a pending request", () => {
