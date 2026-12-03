@@ -12,32 +12,8 @@ import {
 } from "../training-plan/index.js";
 
 export const TRAINING_BACKEND_COMPILE_SCHEMA = "understudy.training.backend_compile.v1";
-export const DEFAULT_MANAGED_TRAIN_API_BASE = "https://train.understudylabs.com/api/train/v1";
 
-/**
- * The bounds the managed train API enforces on a run request
- * (`understudy-train-v1`, `TrainingRunCreateRequestSchema`). A portable plan
- * that violates one of them is rejected by the service before any provider
- * work, so the compile receipt reports it as a blocker instead of implying the
- * plan only needs consent and a live capability check.
- */
-export const MANAGED_TRAIN_API_CONTRACT = Object.freeze({
-  schema_version: "understudy-train-v1",
-  model_profiles: Object.freeze([
-    "understudy/auto",
-    "understudy/fast",
-    "understudy/balanced",
-    "understudy/quality",
-  ] as const),
-  output_model_name: /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/,
-  epochs: Object.freeze({ minimum: 1, maximum: 10 }),
-  lora_rank: Object.freeze({ minimum: 4, maximum: 128 }),
-  max_context_length: Object.freeze({ minimum: 256, maximum: 131_072 }),
-  max_runtime_seconds: Object.freeze({ minimum: 60, maximum: 86_400 }),
-  max_eval_examples: Object.freeze({ minimum: 5, maximum: 500 }),
-});
-
-export const TrainingBackendIdSchema = z.enum(["mlx-local", "fireworks", "tinker"]);
+export const TrainingBackendIdSchema = z.enum(["mlx-local", "tinker"]);
 export type TrainingBackendId = z.infer<typeof TrainingBackendIdSchema>;
 
 export type BackendCompileReceipt = {
@@ -57,7 +33,7 @@ export type BackendCompileReceipt = {
   /** Truthful limits that do not block this backend but do bound what its result means. */
   portability_notes: string[];
   model_resolution: {
-    strategy: "cached_local_default" | "managed_live_catalog" | "provider_live_catalog";
+    strategy: "cached_local_default" | "provider_live_catalog";
     requested_profile: string;
     concrete_model: null;
   };
@@ -89,56 +65,6 @@ export type CompileTrainingBackendOptions = {
   platform?: NodeJS.Platform;
   architecture?: string;
 };
-
-function managedTask(plan: PortableTrainingPlan, recipe: PortableTrainingRecipe): Record<string, unknown> {
-  if (recipe.taskKind === "chat_sft") {
-    return {
-      kind: "chat_sft",
-      message_format: "openai_chat_messages",
-      evaluator: recipe.evaluator,
-    };
-  }
-  return {
-    kind: "text_classification",
-    input_field: "input",
-    target_field: "target",
-    labels: plan.labels,
-  };
-}
-
-function bounded(
-  label: string,
-  value: number,
-  bounds: { minimum: number; maximum: number },
-): string[] {
-  if (value >= bounds.minimum && value <= bounds.maximum) return [];
-  return [
-    `The managed train API accepts ${label} between ${bounds.minimum} and ${bounds.maximum};`
-      + ` this plan approves ${value}.`,
-  ];
-}
-
-/** Locally checkable managed-contract violations; no network call is made. */
-function managedContractBlockers(plan: PortableTrainingPlan): string[] {
-  const profiles = MANAGED_TRAIN_API_CONTRACT.model_profiles as readonly string[];
-  return [
-    ...(profiles.includes(plan.model_profile)
-      ? []
-      : [`Model profile ${plan.model_profile} is not a managed training profile (${profiles.join(", ")}).`]),
-    ...(MANAGED_TRAIN_API_CONTRACT.output_model_name.test(plan.output_model_name)
-      ? []
-      : [`Output model name ${plan.output_model_name} does not match the managed naming contract.`]),
-    ...bounded("epochs", plan.epochs, MANAGED_TRAIN_API_CONTRACT.epochs),
-    ...bounded("a LoRA rank", plan.lora_rank, MANAGED_TRAIN_API_CONTRACT.lora_rank),
-    ...bounded("a context length", plan.max_context_length, MANAGED_TRAIN_API_CONTRACT.max_context_length),
-    ...bounded("a runtime", plan.maximum_runtime_seconds, MANAGED_TRAIN_API_CONTRACT.max_runtime_seconds),
-    ...bounded(
-      "evaluation examples",
-      plan.maximum_eval_examples,
-      MANAGED_TRAIN_API_CONTRACT.max_eval_examples,
-    ),
-  ];
-}
 
 function backendContract(
   backend: TrainingBackendId,
@@ -180,54 +106,6 @@ function backendContract(
       cleanup: {
         remote_resources: [],
         local_artifacts_retained: ["adapter", "baseline_evaluation", "heldout_evaluation", "run_receipt"],
-      },
-    };
-  }
-  if (backend === "fireworks") {
-    return {
-      compatible,
-      adapter_implemented: compatible,
-      execution_ready: false,
-      blocked_reasons: [
-        ...(!compatible ? [`Recipe ${plan.recipe_id} has no managed Fireworks executor.`] : []),
-        ...(compatible && plan.maximum_spend_usd === 0 ? [
-          "No remote spend is approved in this local-only plan; select cloud training to fetch a live cap.",
-        ] : []),
-        ...(compatible ? managedContractBlockers(plan) : []),
-        ...(compatible ? [
-          "Execution readiness requires an authenticated live capability check, upload consent, and spend consent.",
-        ] : []),
-      ],
-      portability_notes: compatible ? [
-        "Managed training resolves a concrete provider base model from the live catalog, so a plan that"
-          + " compiles here is not guaranteed to resolve to the same weights another backend would train.",
-      ] : [],
-      model_resolution: {
-        strategy: "managed_live_catalog",
-        requested_profile: plan.model_profile,
-        concrete_model: null,
-      },
-      execution: {
-        transport: "understudy_managed_train_api_v1",
-        api_base: DEFAULT_MANAGED_TRAIN_API_BASE,
-        provider: "managed",
-        upstream_backend: "fireworks",
-        task: managedTask(plan, recipe),
-        lifecycle: [
-          "capability_check",
-          "upload_intents",
-          "immutable_upload_verification",
-          "supervised_lora_training",
-          "temporary_evaluation_deployment",
-          "same_holdout_evaluation",
-          "promotion_decision",
-          "provider_cleanup",
-        ],
-      },
-      cleanup: {
-        required: true,
-        provider_resources: ["training_job", "evaluation_deployment", "unpromoted_model", "datasets", "uploads"],
-        verified_by: "understudy-train-api workflow receipt",
       },
     };
   }
