@@ -18,9 +18,11 @@
 // ONE-TIME trust posture (~/.understudy/trust.json, src/config/trust.ts)
 // instead of demanding a per-call dialog: at `bounded_experiments`+ they
 // proceed with a visible one-line notice (arm count, rough cost estimate);
-// below that they return the single-action guidance to raise the posture.
-// `confirm: true` (set only after explicit user consent in chat) remains a
-// per-call escape hatch that works at any posture.
+// below that they are blocked with the posture change that would allow them.
+// Below the posture, the only other way through is a one-time operator
+// approval for that exact request (src/config/spend-approval.ts), issued by
+// an interactive terminal prompt the operator answers. Tool arguments never
+// carry consent.
 //
 // These tools are Pi-only by design: the Vercel runtime twin builds its tool
 // set purely from the request's tool definitions and has no extension
@@ -39,11 +41,24 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@earendil-works/pi-ai";
 
-import { BENCHMARKS_TOOLS, callBenchmarksTool } from "../../benchmarks-mcp.js";
+import {
+  BENCHMARKS_TOOLS,
+  OPERATOR_APPROVAL_NOTICE,
+  callBenchmarksTool,
+  dispatchWithApproval,
+  spendGuardArgs,
+  spendRequestIdentity,
+} from "../../benchmarks-mcp.js";
 import { getEntry } from "../../benchmark-hub-core.js";
 import { deriveRigorReport } from "../../rigor-report.js";
 import { COST_PER_MTOKEN } from "../../trace-author.js";
 import { raiseTrustHint, readTrustPosture, trustAtLeast, type TrustPosture } from "../../config/trust.js";
+import {
+  consumeSpendApproval,
+  findSpendApproval,
+  recordPendingSpendRequest,
+  type SpendApproval,
+} from "../../config/spend-approval.js";
 import { globalConfigDir } from "../../config/paths.js";
 
 /**
@@ -87,8 +102,12 @@ export function benchmarkHubRoots(): string {
 /* ---------------- spend-adjacent gating (command-guard pattern) ---------------- */
 
 export type BenchmarkGuardDecision =
-  /** `notice`, when present, is the visible one-line posture notice that MUST surface with the result. */
-  | { decision: "allow"; notice?: string }
+  /**
+   * `notice`, when present, is the visible one-line notice that MUST surface
+   * with the result. `approved` means a one-time operator approval matched
+   * this request; the execute path consumes it.
+   */
+  | { decision: "allow"; notice?: string; approved?: boolean }
   | { decision: "block"; rule_id: string; reason: string; severity: "high" };
 
 type Obj = Record<string, unknown>;
@@ -102,7 +121,7 @@ function asObject(value: unknown): Obj {
 /**
  * A trivial queue_run — exactly one candidate arm, one rollout per task, an
  * explicit task list, and no incumbent arm — is a cheap targeted probe and is
- * allowed without confirmation. Anything wider is spend-adjacent once an
+ * allowed without approval. Anything wider is spend-adjacent once an
  * executor picks it up.
  */
 export function queueRunIsTrivial(args: Obj): boolean {
@@ -173,41 +192,53 @@ export function queueRunSpendNotice(args: Obj, posture: TrustPosture): string {
   );
 }
 
+const SPEND_BLOCKS: Record<"queue_run" | "update_experiment", Exclude<BenchmarkGuardDecision, { decision: "allow" }>> = {
+  queue_run: {
+    decision: "block",
+    rule_id: "benchmark.queue-run-below-posture",
+    reason:
+      "This run request is spend-adjacent (multiple model arms, an incumbent arm, repeated rollouts, or an implicit all-task run) and an executor will spend money or compute the moment it picks the queued file up.",
+    severity: "high",
+  },
+  update_experiment: {
+    decision: "block",
+    rule_id: "benchmark.experiment-approval-below-posture",
+    reason:
+      "This experiment patch changes approval, status, or verdict state that downstream tooling treats as cleared spend gates.",
+    severity: "high",
+  },
+};
+
+function spendGateFor(toolName: string, args: Obj): "queue_run" | "update_experiment" | null {
+  if (toolName === "queue_run" && !queueRunIsTrivial(args)) return "queue_run";
+  if (toolName === "update_experiment" && experimentPatchTouchesApprovals(asObject(args.patch))) {
+    return "update_experiment";
+  }
+  return null;
+}
+
 export function classifyBenchmarkToolCall(
   toolName: string,
   input: unknown,
   posture: TrustPosture = readTrustPosture(),
 ): BenchmarkGuardDecision {
   if (!PI_BENCHMARK_TOOL_NAMES.includes(toolName)) return { decision: "allow" };
-  const args = asObject(input);
-  if (args.confirm === true) return { decision: "allow" };
-  const postureAllows = trustAtLeast(posture, "bounded_experiments");
-  if (toolName === "queue_run" && !queueRunIsTrivial(args)) {
-    if (postureAllows) return { decision: "allow", notice: queueRunSpendNotice(args, posture) };
+  const args = spendGuardArgs(toolName, input);
+  const gate = spendGateFor(toolName, args);
+  if (gate === null) return { decision: "allow" };
+  if (trustAtLeast(posture, "bounded_experiments")) {
     return {
-      decision: "block",
-      rule_id: "benchmark.queue-run-below-posture",
-      reason:
-        "This run request is spend-adjacent (multiple model arms, an incumbent arm, repeated rollouts, or an implicit all-task run) and an executor will spend money or compute the moment it picks the queued file up.",
-      severity: "high",
+      decision: "allow",
+      notice:
+        gate === "queue_run"
+          ? queueRunSpendNotice(args, posture)
+          : `Trust posture ${posture.level}: updating experiment approval/status/verdict state (spend-gate-adjacent). Recorded in experiments.jsonl (append-only, reversible with a later line).`,
     };
   }
-  if (toolName === "update_experiment" && experimentPatchTouchesApprovals(asObject(args.patch))) {
-    if (postureAllows) {
-      return {
-        decision: "allow",
-        notice: `Trust posture ${posture.level}: updating experiment approval/status/verdict state (spend-gate-adjacent). Recorded in experiments.jsonl (append-only, reversible with a later line).`,
-      };
-    }
-    return {
-      decision: "block",
-      rule_id: "benchmark.experiment-approval-below-posture",
-      reason:
-        "This experiment patch changes approval, status, or verdict state that downstream tooling treats as cleared spend gates.",
-      severity: "high",
-    };
+  if (findSpendApproval(toolName, spendRequestIdentity(toolName, input))) {
+    return { decision: "allow", notice: OPERATOR_APPROVAL_NOTICE, approved: true };
   }
-  return { decision: "allow" };
+  return SPEND_BLOCKS[gate];
 }
 
 export function benchmarkGuardBlockMessage(
@@ -215,56 +246,59 @@ export function benchmarkGuardBlockMessage(
 ): string {
   return (
     `Blocked by Orchestra benchmark guard [${decision.rule_id}]: ${decision.reason} ` +
-    `The current trust posture is below "bounded_experiments". ONE action fixes this for every future call ` +
-    `(no per-call dialogs): have the user run \`${raiseTrustHint("bounded_experiments")}\` once — visible and ` +
-    `reversible. Alternatively, for this single call only, retry with confirm: true after the user explicitly consented in chat.`
+    `This needs the trust posture at "bounded_experiments" or higher; the operator can raise it with ` +
+    `\`${raiseTrustHint("bounded_experiments")}\` (visible and reversible).`
   );
 }
 
+/** Record a blocked request as pending so the operator can review it. */
+function recordBlocked(toolName: string, input: unknown): void {
+  recordPendingSpendRequest(toolName, spendRequestIdentity(toolName, input));
+}
+
+/**
+ * Enforce the guard for one call (the execute path). A blocked request is
+ * recorded as pending; a call allowed by a one-time operator approval uses
+ * that approval up and returns it, so a failed call can put it back.
+ */
 export function enforceBenchmarkToolCall(
   toolName: string,
   input: unknown,
   posture?: TrustPosture,
-): { notice?: string } {
+): { notice?: string; approval?: SpendApproval } {
   const decision = classifyBenchmarkToolCall(toolName, input, posture);
   if (decision.decision === "block") {
+    recordBlocked(toolName, input);
     throw new Error(benchmarkGuardBlockMessage(decision));
+  }
+  if (decision.approved) {
+    const approval = consumeSpendApproval(toolName, spendRequestIdentity(toolName, input));
+    if (!approval) {
+      recordBlocked(toolName, input);
+      const gate = spendGateFor(toolName, spendGuardArgs(toolName, input));
+      throw new Error(benchmarkGuardBlockMessage(SPEND_BLOCKS[gate ?? "queue_run"]));
+    }
+    return { notice: decision.notice, approval };
   }
   return decision.notice ? { notice: decision.notice } : {};
 }
 
 /* ---------------- tool definitions ---------------- */
 
-const CONFIRM_PROPERTY = {
-  confirm: {
-    type: "boolean",
-    description:
-      "Per-call escape hatch for spend-adjacent shapes when the trust posture is below bounded_experiments. Set only after the user explicitly consented in this conversation.",
-  },
-} as const;
-
-/** Tools whose schema gains the guard's `confirm` escape hatch. */
-const CONFIRMABLE_TOOLS = new Set(["queue_run", "update_experiment"]);
+/** Tools whose description carries the posture caveat. */
+const SPEND_GATED_TOOLS = new Set(["queue_run", "update_experiment"]);
 
 function sharedToolSchema(name: string): Record<string, unknown> {
   const source = BENCHMARKS_TOOLS.find((tool) => tool.name === name);
   if (!source) throw new Error(`benchmarks MCP no longer exposes tool ${name}`);
-  const schema = JSON.parse(JSON.stringify(source.inputSchema)) as {
-    type: string;
-    properties?: Record<string, unknown>;
-    required?: string[];
-  };
-  if (CONFIRMABLE_TOOLS.has(name)) {
-    schema.properties = { ...(schema.properties ?? {}), ...CONFIRM_PROPERTY };
-  }
-  return schema;
+  return JSON.parse(JSON.stringify(source.inputSchema)) as Record<string, unknown>;
 }
 
 function sharedToolDescription(name: string): string {
   const source = BENCHMARKS_TOOLS.find((tool) => tool.name === name);
   if (!source) throw new Error(`benchmarks MCP no longer exposes tool ${name}`);
-  return CONFIRMABLE_TOOLS.has(name)
-    ? `${source.description} Spend-adjacent shapes consult the one-time trust posture (~/.understudy/trust.json): at bounded_experiments+ they proceed with a visible spend notice; below that they are blocked with guidance to raise the posture once (or pass confirm: true after explicit user consent).`
+  return SPEND_GATED_TOOLS.has(name)
+    ? `${source.description} Spend-adjacent shapes consult the one-time trust posture (~/.understudy/trust.json): at bounded_experiments+ they proceed with a visible spend notice; below that they are blocked unless the operator approves the request.`
     : source.description;
 }
 
@@ -297,11 +331,8 @@ export function benchmarkToolDefinitions() {
       description: sharedToolDescription(name),
       parameters: Type.Unsafe(sharedToolSchema(name)),
       async execute(_toolCallId, parameters) {
-        const { notice } = enforceBenchmarkToolCall(name, parameters);
-        // Strip the pi-layer confirm flag before delegating: the shared MCP
-        // dispatcher's argument surface stays byte-identical to the hub API.
-        const { confirm: _confirm, ...args } = asObject(parameters);
-        const result = toolResult(callBenchmarksTool(name, args));
+        const { notice, approval } = enforceBenchmarkToolCall(name, parameters);
+        const result = toolResult(dispatchWithApproval(approval, () => callBenchmarksTool(name, asObject(parameters))));
         // Posture notices are VISIBLE by contract: the one-line notice rides
         // ahead of the payload so the model must surface it to the user.
         return notice ? { ...result, content: [{ type: "text" as const, text: notice }, ...result.content] } : result;
@@ -335,8 +366,10 @@ export function piBenchmarkLabExtension(pi: ExtensionAPI): void {
     pi.registerTool(tool);
   }
   pi.on("tool_call", (event) => {
+    // Peek only: a matching operator approval is consumed by the execute path.
     const decision = classifyBenchmarkToolCall(event.toolName, event.input);
     if (decision.decision === "block") {
+      recordBlocked(event.toolName, event.input);
       return { block: true, reason: benchmarkGuardBlockMessage(decision) };
     }
   });

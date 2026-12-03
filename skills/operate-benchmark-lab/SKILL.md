@@ -46,9 +46,11 @@ Default root `~/.understudy/benchmarks`; add `--root` per extra directory.
   < `bounded_experiments` < `hosted_ops`). At `bounded_experiments`+ they
   proceed with a visible one-line notice (arm count, rough cost) — surface
   that notice to the user, then keep moving. Below that, the guard returns
-  the one action to offer (`orchestra trust set bounded_experiments`);
-  `confirm: true` after explicit in-chat consent stays a per-call escape
-  hatch. There is NO default spend cap: the posture's
+  the one action to offer (`orchestra trust set bounded_experiments`).
+  No tool argument gets a request through. If the user wants just this one
+  run without raising the posture, tell them to run `orchestra trust
+  approve-spend` themselves in a terminal and answer its prompt, then repeat
+  the identical request once. There is NO default spend cap: the posture's
   `allow_spend_usd_per_run` is an opt-in generous stop-loss (warn at 1x with
   a recorded `spend_warning`; hard stop only at 2x with `spend_stop`). When
   offering the raise, offer it with the flag: `orchestra trust set

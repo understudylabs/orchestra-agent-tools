@@ -17,8 +17,13 @@ import {
   queueRunIsTrivial,
 } from "../dist/runtime/conversation/benchmark-extension.js";
 import { piPreinstalledSkillPaths } from "../dist/runtime/conversation/pi-runtime.js";
-import { BENCHMARKS_TOOLS, callBenchmarksTool } from "../dist/benchmarks-mcp.js";
+import { BENCHMARKS_TOOLS, callBenchmarksTool, spendRequestIdentity } from "../dist/benchmarks-mcp.js";
 import { globalConfigDir } from "../dist/config/paths.js";
+import {
+  issueSpendApproval,
+  listPendingSpendRequests,
+  spendRequestDigest,
+} from "../dist/config/spend-approval.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-benchmark-extension-"));
 process.env.BENCHMARK_HUB_DATA_DIR = tmp;
@@ -26,6 +31,15 @@ delete process.env.BENCHMARK_HUB_DEMO;
 // Pin the trust posture to the absent-file default (local_sandbox) so a
 // developer machine's real ~/.understudy/trust.json never flips these tests.
 process.env.UNDERSTUDY_TRUST_FILE = path.join(tmp, "trust.json");
+process.env.UNDERSTUDY_SPEND_APPROVALS_FILE = path.join(tmp, "spend-approvals.json");
+// Arguments a caller could add to try to signal consent; none of them count.
+const SELF_SET_FLAGS = [
+  { confirm: true },
+  { confirm: "true" },
+  { approved: true },
+  { operator_approved: true },
+  { approval_token: "0".repeat(32) },
+];
 const postureAt = (level) => ({ schema_version: "understudy.trust_posture.v1", level, set_at: null, overrides: {} });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -72,17 +86,12 @@ describe("tool registration", () => {
     assert.equal(names.length, PI_BENCHMARK_SHARED_TOOLS.length + 1);
   });
 
-  it("clones MCP schemas verbatim, adding only the confirm gate", () => {
+  it("clones MCP schemas verbatim, with no consent field the model could set", () => {
     for (const name of PI_BENCHMARK_SHARED_TOOLS) {
       const source = BENCHMARKS_TOOLS.find((t) => t.name === name);
       const tool = benchmarkToolDefinitions().find((t) => t.name === name);
       const cloned = JSON.parse(JSON.stringify(tool.parameters));
-      if (["queue_run", "update_experiment"].includes(name)) {
-        assert.equal(cloned.properties.confirm.type, "boolean");
-        delete cloned.properties.confirm;
-      } else {
-        assert.equal(cloned.properties?.confirm, undefined);
-      }
+      assert.equal(cloned.properties?.confirm, undefined);
       assert.deepEqual(cloned, JSON.parse(JSON.stringify(source.inputSchema)));
     }
   });
@@ -117,13 +126,13 @@ describe("tool registration", () => {
 /* ---------------- spend-adjacent gating ---------------- */
 
 describe("spend-adjacent gating", () => {
-  it("allows trivial single-arm targeted queue_run without confirm", () => {
+  it("allows trivial single-arm targeted queue_run without approval", () => {
     const args = { slug: "s", models: ["m"], tasks: ["t1"], rollouts_per_task: 1 };
     assert.equal(queueRunIsTrivial(args), true);
     assert.deepEqual(classifyBenchmarkToolCall("queue_run", args), { decision: "allow" });
   });
 
-  it("blocks non-trivial queue_run shapes unless confirmed", () => {
+  it("blocks non-trivial queue_run shapes below bounded_experiments, whatever flags the caller sets", () => {
     for (const args of [
       { slug: "s", models: ["a", "b"], tasks: ["t1"] },
       { slug: "s", models: ["a"], tasks: ["t1"], rollouts_per_task: 5 },
@@ -133,15 +142,17 @@ describe("spend-adjacent gating", () => {
       const decision = classifyBenchmarkToolCall("queue_run", args);
       assert.equal(decision.decision, "block");
       assert.equal(decision.rule_id, "benchmark.queue-run-below-posture");
-      assert.match(benchmarkGuardBlockMessage(decision), /confirm: true/);
-      assert.deepEqual(
-        classifyBenchmarkToolCall("queue_run", { ...args, confirm: true }),
-        { decision: "allow" },
-      );
+      const message = benchmarkGuardBlockMessage(decision);
+      assert.match(message, /bounded_experiments/);
+      assert.doesNotMatch(message, /confirm|retry with/i, "names only the posture change");
+      for (const flags of SELF_SET_FLAGS) {
+        const flagged = classifyBenchmarkToolCall("queue_run", { ...args, ...flags }, postureAt("local_sandbox"));
+        assert.equal(flagged.decision, "block", `still blocked with ${JSON.stringify(flags)}`);
+      }
     }
   });
 
-  it("blocks experiment approval/status/verdict patches unless confirmed", () => {
+  it("blocks experiment approval/status/verdict patches below bounded_experiments", () => {
     for (const patch of [
       { status: "approved" },
       { verdict: { decision: "promote", summary: "s", decided_at: "now" } },
@@ -211,6 +222,66 @@ describe("spend-adjacent gating", () => {
       execute("queue_run", { slug: discoveredSlug(), models: ["a", "b"] }),
       /benchmark\.queue-run-below-posture/,
     );
+    for (const flags of SELF_SET_FLAGS) {
+      await assert.rejects(
+        execute("queue_run", { slug: discoveredSlug(), models: ["a", "b"], ...flags }),
+        /benchmark\.queue-run-below-posture/,
+      );
+    }
+  });
+});
+
+/* ---------------- one-time operator approval ---------------- */
+
+describe("one-time operator approval", () => {
+  it("records the blocked request; an operator approval lets that exact request through once", async () => {
+    const slug = discoveredSlug();
+    const args = { slug, models: ["model-a", "model-b"], tasks: ["t1"], split: "holdout" };
+    const handlers = new Map();
+    piBenchmarkLabExtension({ registerTool: () => {}, on: (event, handler) => handlers.set(event, handler) });
+    const hook = handlers.get("tool_call");
+
+    // Blocked at the extension boundary; recorded as pending for the operator.
+    assert.equal(hook({ toolName: "queue_run", input: { ...args, confirm: true } }).block, true);
+    const digest = spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args));
+    const pending = listPendingSpendRequests().find((p) => p.digest === digest);
+    assert.ok(pending, "blocked request recorded; self-set extra keys do not change its identity");
+    assert.match(pending.summary, /model-a/);
+    assert.ok(pending.summary.includes(JSON.stringify(promotedDir)), "the operator sees which benchmark directory");
+
+    // The operator answers the prompt (issueSpendApproval is what the prompt calls).
+    issueSpendApproval(digest);
+
+    // A different request is still blocked by that approval.
+    assert.equal(
+      classifyBenchmarkToolCall("queue_run", { ...args, rollouts_per_task: 9 }, postureAt("local_sandbox")).decision,
+      "block",
+    );
+    // The hook only peeks; execute uses the approval up.
+    assert.equal(hook({ toolName: "queue_run", input: args }), undefined);
+    const result = await execute("queue_run", args);
+    assert.match(result.content[0].text, /one-time operator approval/);
+    assert.ok(result.details.run_id);
+    // Single use: the identical request is blocked again.
+    await assert.rejects(execute("queue_run", args), /benchmark\.queue-run-below-posture/);
+  });
+
+  it("a call that fails validation puts its approval back", async () => {
+    const slug = discoveredSlug();
+    // No task in the dev split matches t1 (a holdout task): the queue rejects it.
+    const args = { slug, models: ["model-a", "model-b"], tasks: ["t1"], split: "dev" };
+    await assert.rejects(execute("queue_run", args), /below-posture/);
+    issueSpendApproval(spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args)));
+    await assert.rejects(execute("queue_run", args), (error) => !/below-posture/.test(error.message));
+    assert.equal(
+      classifyBenchmarkToolCall("queue_run", args, postureAt("local_sandbox")).approved,
+      true,
+      "approval still available after the failed call",
+    );
+  });
+
+  it("issuing an approval requires a pending request", () => {
+    assert.throws(() => issueSpendApproval("f".repeat(64)), /no pending spend request/);
   });
 });
 
@@ -231,22 +302,20 @@ describe("shared-function delegation", () => {
     }
   });
 
-  it("queue_run writes the shared run_request file and strips confirm", async () => {
+  it("queue_run writes the shared run_request file", async () => {
     const slug = discoveredSlug();
     const result = await execute("queue_run", {
       slug,
-      models: ["model-a", "model-b"],
+      models: ["model-a"],
       tasks: ["t1"],
       split: "holdout",
-      confirm: true,
     });
     const runId = result.details.run_id;
     const file = path.join(promotedDir, "runs", "queue", `${runId}.json`);
     assert.ok(fs.existsSync(file), "run request queued through shared writer");
     const queued = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.equal(queued.schema_version, "understudy.run_request.v1");
-    assert.deepEqual(queued.models, ["model-a", "model-b"]);
-    assert.equal("confirm" in queued, false);
+    assert.deepEqual(queued.models, ["model-a"]);
     // Status readable back through the same shared loader.
     const status = await execute("run_status", { slug, run_id: runId });
     assert.equal(status.details.status, "queued");

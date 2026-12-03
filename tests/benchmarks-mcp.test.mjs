@@ -7,13 +7,28 @@ import { after, describe, it } from "node:test";
 
 // The MCP tools are exercised directly through the compiled dist (same
 // pattern the hub's route tests use), plus one stdio protocol smoke.
-import { BENCHMARKS_TOOLS, callBenchmarksTool, configureBenchmarksMcpRoots } from "../dist/benchmarks-mcp.js";
+import {
+  BENCHMARKS_TOOLS,
+  benchmarkGuardBlockMessage,
+  callBenchmarksTool,
+  classifyBenchmarkToolCall,
+  configureBenchmarksMcpRoots,
+  enforceBenchmarkToolCall,
+  spendRequestIdentity,
+} from "../dist/benchmarks-mcp.js";
+import { issueSpendApproval, listPendingSpendRequests, spendRequestDigest } from "../dist/config/spend-approval.js";
 import { compileTraceFoundry } from "../dist/trace-foundry.js";
 
 const bin = path.resolve("dist/bin.js");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "benchmarks-mcp-"));
 process.env.BENCHMARK_HUB_DATA_DIR = tmp;
 delete process.env.BENCHMARK_HUB_DEMO;
+// Pin the trust posture to the absent-file default (local_sandbox) and keep
+// operator approvals in the sandbox, so a developer machine's real files
+// never flip these tests (the stdio server inherits this env).
+process.env.UNDERSTUDY_TRUST_FILE = path.join(tmp, "trust.json");
+process.env.UNDERSTUDY_SPEND_APPROVALS_FILE = path.join(tmp, "spend-approvals.json");
+const postureAt = (level) => ({ schema_version: "understudy.trust_posture.v1", level, set_at: null, overrides: {} });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const reviewSchema = JSON.parse(
@@ -579,6 +594,73 @@ describe("from_dataset", () => {
   });
 });
 
+/* ---------------- spend gate ---------------- */
+
+describe("spend gate", () => {
+  const spendy = { slug: "s", models: ["a", "b"], tasks: ["t1"], rollouts_per_task: 3 };
+  const selfSetFlags = [{ confirm: true }, { approved: true }, { operator_approved: true }, { approval_token: "x" }];
+
+  it("served schemas carry no consent field", () => {
+    for (const tool of BENCHMARKS_TOOLS) assert.equal(tool.inputSchema.properties?.confirm, undefined, tool.name);
+  });
+
+  it("blocks a spend-heavy queue_run below bounded_experiments, whatever flags the caller sets", () => {
+    for (const flags of [{}, ...selfSetFlags]) {
+      const decision = classifyBenchmarkToolCall("queue_run", { ...spendy, ...flags }, postureAt("local_sandbox"));
+      assert.equal(decision.decision, "block", JSON.stringify(flags));
+      assert.equal(decision.rule_id, "benchmark.queue-run-below-posture");
+      assert.throws(
+        () => enforceBenchmarkToolCall("queue_run", { ...spendy, ...flags }, postureAt("local_sandbox")),
+        /benchmark\.queue-run-below-posture/,
+      );
+    }
+    const message = benchmarkGuardBlockMessage(classifyBenchmarkToolCall("queue_run", spendy, postureAt("local_sandbox")));
+    assert.match(message, /orchestra trust set bounded_experiments/);
+    assert.doesNotMatch(message, /confirm|retry with/i, "names only the posture change");
+    const approval = classifyBenchmarkToolCall(
+      "update_experiment",
+      { slug: "s", experiment_id: "e", patch: { status: "approved" }, confirm: true },
+      postureAt("local_sandbox"),
+    );
+    assert.equal(approval.decision, "block");
+    for (const level of ["bounded_experiments", "hosted_ops"]) {
+      const allowed = classifyBenchmarkToolCall("queue_run", spendy, postureAt(level));
+      assert.equal(allowed.decision, "allow");
+      assert.match(allowed.notice, /Trust posture/);
+    }
+  });
+
+  it("a one-time operator approval lets the exact recorded request through once", () => {
+    const args = { slug: "approval-probe", models: ["a", "b"], tasks: ["t1"] };
+    assert.throws(() => enforceBenchmarkToolCall("queue_run", { ...args, confirm: true }, postureAt("local_sandbox")));
+    const digest = spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args));
+    assert.ok(listPendingSpendRequests().some((p) => p.digest === digest), "blocked request recorded for the operator");
+    issueSpendApproval(digest);
+    assert.equal(classifyBenchmarkToolCall("queue_run", { ...args, models: ["a", "c"] }, postureAt("local_sandbox")).decision, "block");
+    const { notice } = enforceBenchmarkToolCall("queue_run", args, postureAt("local_sandbox"));
+    assert.match(notice, /one-time operator approval/);
+    assert.throws(() => enforceBenchmarkToolCall("queue_run", args, postureAt("local_sandbox")), /below-posture/);
+  });
+
+  it("an approval is bound to the benchmark directory the slug resolves to", () => {
+    const args = { slug: promotedSlug, models: ["a", "b"], tasks: ["t1"] };
+    const here = spendRequestIdentity("queue_run", args);
+    assert.equal(here.benchmark_dir, promotedDir);
+    const saved = process.env.BENCHMARK_HUB_DATA_DIR;
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "benchmarks-mcp-other-"));
+    try {
+      process.env.BENCHMARK_HUB_DATA_DIR = elsewhere;
+      assert.notEqual(
+        spendRequestDigest("queue_run", spendRequestIdentity("queue_run", args)),
+        spendRequestDigest("queue_run", here),
+      );
+    } finally {
+      process.env.BENCHMARK_HUB_DATA_DIR = saved;
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("server wiring", () => {
   it("configureBenchmarksMcpRoots appends extra roots after the defaults", () => {
     const saved = process.env.BENCHMARK_HUB_DATA_DIR;
@@ -598,6 +680,11 @@ describe("server wiring", () => {
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
       { id: 3, method: "tools/call", params: { name: "read_benchmark", arguments: { slug: promotedSlug } } },
+      {
+        id: 4,
+        method: "tools/call",
+        params: { name: "queue_run", arguments: { slug: promotedSlug, models: ["a", "b"], confirm: true } },
+      },
     ]);
     const names = responses.get(2).result.tools.map((t) => t.name).sort();
     assert.deepEqual(
@@ -631,6 +718,10 @@ describe("server wiring", () => {
     assert.equal(responses.get(2).result.tools.length, BENCHMARKS_TOOLS.length);
     const body = JSON.parse(responses.get(3).result.content[0].text);
     assert.equal(body.manifest.benchmark_id, "promoted-bench");
+    const queueRun = responses.get(2).result.tools.find((t) => t.name === "queue_run");
+    assert.equal(queueRun.inputSchema.properties.confirm, undefined, "no consent field in the served schema");
+    assert.equal(responses.get(4).result.isError, true, "spend-heavy queue_run stays blocked with a self-set flag");
+    assert.match(responses.get(4).result.content[0].text, /benchmark\.queue-run-below-posture/);
   });
 });
 

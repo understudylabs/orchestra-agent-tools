@@ -92,7 +92,10 @@ shell startup, Git config, scheduler and system locations (for example
 is a redirect or the destination of `tee`, `dd of=`, `cp`, `mv`, `install` or
 `ln`; it resolves `~`, `$HOME`, quoting, `..` segments and earlier `cd`
 commands to do so. Writes in the workspace, `/tmp` and `/dev/null` stay
-allowed. It parses common shell syntax
+allowed. Approving benchmark spend stays with the operator: commands that run
+`orchestra trust approve-spend` or name its approvals file
+(`~/.understudy/spend-approvals.json`) are blocked, including inside wrappers
+such as `script -c` or `node -e`. It parses common shell syntax
 (quoting, redirects, chains, heredocs, substitutions, simple `{a,b}` brace
 lists, and wrappers such as `sudo`, `env`, `xargs` and `sh -c`) and checks the
 commands it finds. A line it cannot parse is blocked, and so is a program name

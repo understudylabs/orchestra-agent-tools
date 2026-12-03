@@ -40,6 +40,7 @@ type RuleId =
   | "infrastructure.destroy"
   | "cloud.bulk-delete"
   | "supply-chain.remote-pipe-shell"
+  | "operator.spend-approval"
   | "shell.program-launcher-option"
   | "shell.excessive-nesting"
   | "shell.unparsed-command"
@@ -96,6 +97,11 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "supply-chain.remote-pipe-shell": {
     reason: "Piping downloaded content directly into a shell executes unreviewed remote code.",
+    severity: "high",
+  },
+  "operator.spend-approval": {
+    reason:
+      "Approving benchmark spend is for the operator only: they run `orchestra trust approve-spend` themselves in a terminal. Commands may not run it or change its approvals file.",
     severity: "high",
   },
   "shell.program-launcher-option": {
@@ -238,6 +244,11 @@ const PATTERN_RULES: Array<{ id: RuleId; matches: (command: string) => boolean }
   {
     id: "supply-chain.remote-pipe-shell",
     matches: (command) => /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|k|fi)?sh\b/i.test(command),
+  },
+  {
+    // Seen in any position, so wrappers (script -c, sh -c, node -e) are covered too.
+    id: "operator.spend-approval",
+    matches: (command) => /\bapprove-spend\b|spend-approvals|UNDERSTUDY_SPEND_APPROVALS_FILE/i.test(command),
   },
 ];
 
@@ -412,6 +423,7 @@ const SENSITIVE_HOME_PATHS = [
   ".gitconfig", ".config/git/**",
   ".aws/**", ".netrc", ".npmrc", ".docker/config.json", ".kube/**", ".gnupg/**",
   "Library/LaunchAgents/**", ".config/systemd/**",
+  ".understudy/spend-approvals.json",
 ];
 const SENSITIVE_SYSTEM_PATHS = [
   "etc/**", "private/etc/**", "usr/**", "bin/**", "sbin/**", "boot/**", "lib/systemd/**",
