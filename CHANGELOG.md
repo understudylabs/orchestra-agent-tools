@@ -13,6 +13,14 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [Unreleased]
+
+### Removed
+
+- The hosted remote-training API (`https://train.understudylabs.com/api/train/v1`) is shut down, so the CLI no longer uses it.
+- `orchestra training doctor` is removed, along with the `UNDERSTUDY_TRAIN_API_BASE` override. It checked training plans written by the retired desktop app and the remote run against that API. Use `orchestra training goal-card` and `orchestra training validate-environment-proposal` to check a local plan.
+- `orchestra training compile-backend` no longer accepts `--backend fireworks` (the managed remote-training backend). `mlx-local` and `tinker` work as before.
+
 ## [0.10.19] — 2026-12-03
 
 ### Changed

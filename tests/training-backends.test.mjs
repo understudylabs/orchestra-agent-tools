@@ -74,9 +74,9 @@ function portablePlan(maximumSpendUsd = 1) {
 }
 
 describe("portable training backend compiler", () => {
-  it("compiles one immutable plan for MLX, managed Fireworks, and Tinker without provider work", () => {
+  it("compiles one immutable plan for MLX and Tinker without provider work", () => {
     const fixture = portablePlan();
-    const receipts = ["mlx-local", "fireworks", "tinker"].map((backend) =>
+    const receipts = ["mlx-local", "tinker"].map((backend) =>
       compileTrainingBackend({
         planPath: fixture.planPath,
         backend,
@@ -104,14 +104,6 @@ describe("portable training backend compiler", () => {
     assert.equal(mlx.adapter_implemented, true);
     assert.equal(mlx.execution_ready, true);
     assert.equal(mlx.budget.approved_max_usd, 0);
-
-    const fireworks = receipts.find((receipt) => receipt.backend === "fireworks");
-    assert.equal(fireworks.adapter_implemented, true);
-    assert.equal(fireworks.execution_ready, false);
-    assert.equal(fireworks.execution.api_base, "https://train.understudylabs.com/api/train/v1");
-    assert.equal(fireworks.execution.upstream_backend, "fireworks");
-    assert.equal(fireworks.execution.task.evaluator, "gsm8k_final_answer");
-    assert.doesNotMatch(JSON.stringify(fireworks), /fake\.invalid|fake_provider|provider.*fake/i);
 
     const tinker = receipts.find((receipt) => receipt.backend === "tinker");
     assert.equal(tinker.adapter_implemented, true);
@@ -153,12 +145,8 @@ describe("portable training backend compiler", () => {
     writeFileSync(fixture.planPath, `${JSON.stringify(fixture.plan, null, 2)}\n`);
 
     const mlx = compileTrainingBackend({ planPath: fixture.planPath, backend: "mlx-local" });
-    const managed = compileTrainingBackend({ planPath: fixture.planPath, backend: "fireworks" });
     const tinker = compileTrainingBackend({ planPath: fixture.planPath, backend: "tinker" });
     assert.equal(mlx.compatible, false);
-    assert.equal(managed.compatible, true);
-    assert.equal(managed.execution.task.kind, "text_classification");
-    assert.deepEqual(managed.execution.task.labels, ["billing", "shipping"]);
     assert.equal(tinker.compatible, false);
   });
 
@@ -170,19 +158,15 @@ describe("portable training backend compiler", () => {
       platform: "darwin",
       architecture: "arm64",
     });
-    const managed = compileTrainingBackend({ planPath: fixture.planPath, backend: "fireworks" });
     const tinker = compileTrainingBackend({ planPath: fixture.planPath, backend: "tinker" });
 
     assert.equal(mlx.execution_ready, true);
-    assert.equal(managed.execution_ready, false);
     assert.equal(tinker.execution_ready, false);
-    assert.equal(managed.budget.approved_max_usd, 0);
     assert.equal(tinker.budget.approved_max_usd, 0);
-    assert.match(managed.blocked_reasons.join(" "), /No remote spend is approved/);
     assert.match(tinker.blocked_reasons.join(" "), /No remote spend is approved/);
   });
 
-  it("reports the recipes each remote executor actually implements", () => {
+  it("reports the recipes each executor actually implements", () => {
     const fixture = portablePlan();
     Object.assign(fixture.plan, {
       recipe_id: "chat_sft_exact_response_v1",
@@ -197,7 +181,6 @@ describe("portable training backend compiler", () => {
       architecture: "arm64",
     });
     const tinker = compileTrainingBackend({ planPath: fixture.planPath, backend: "tinker" });
-    const managed = compileTrainingBackend({ planPath: fixture.planPath, backend: "fireworks" });
 
     // Declared support in the portable recipe registry is not an executor.
     assert.equal(mlx.compatible, true);
@@ -209,26 +192,6 @@ describe("portable training backend compiler", () => {
     assert.equal(tinker.execution_ready, false);
     assert.match(tinker.blocked_reasons.join(" "), /run-tinker-sft/);
     assert.deepEqual(tinker.portability_notes, []);
-    assert.equal(managed.adapter_implemented, true);
-  });
-
-  it("blocks a plan the managed train API contract would reject", () => {
-    const fixture = portablePlan();
-    Object.assign(fixture.plan, {
-      model_profile: "understudy/local",
-      output_model_name: "Public GSM8K Model",
-      lora_rank: 512,
-    });
-    writeFileSync(fixture.planPath, `${JSON.stringify(fixture.plan, null, 2)}\n`);
-
-    const managed = compileTrainingBackend({ planPath: fixture.planPath, backend: "fireworks" });
-    const reasons = managed.blocked_reasons.join(" ");
-    assert.equal(managed.execution_ready, false);
-    assert.match(reasons, /understudy\/local is not a managed training profile/);
-    assert.match(reasons, /does not match the managed naming contract/);
-    assert.match(reasons, /LoRA rank between 4 and 128/);
-    // The fixture approves fewer evaluation examples than the service accepts.
-    assert.match(reasons, /evaluation examples between 5 and 500/);
   });
 
   it("discloses that a Tinker adapter is not a Fireworks-hostable LoRA", () => {
@@ -258,8 +221,16 @@ describe("portable training backend compiler", () => {
     const fixture = portablePlan();
     writeFileSync(fixture.artifacts[0].path, "{}\n");
     assert.throws(
-      () => compileTrainingBackend({ planPath: fixture.planPath, backend: "fireworks" }),
+      () => compileTrainingBackend({ planPath: fixture.planPath, backend: "tinker" }),
       /changed after plan approval/,
+    );
+  });
+
+  it("rejects the removed managed remote-training backend", () => {
+    const fixture = portablePlan();
+    assert.throws(
+      () => compileTrainingBackend({ planPath: fixture.planPath, backend: "fireworks" }),
+      /Invalid (enum value|option)/,
     );
   });
 
