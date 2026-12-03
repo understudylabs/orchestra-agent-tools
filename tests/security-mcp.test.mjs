@@ -24,6 +24,7 @@ delete process.env.BENCHMARK_HUB_DEMO;
 // Pin the trust posture to the absent-file default (local_sandbox) so a
 // developer machine's real ~/.understudy/trust.json never flips these tests.
 process.env.UNDERSTUDY_TRUST_FILE = path.join(tmp, "trust.json");
+process.env.UNDERSTUDY_SPEND_APPROVALS_FILE = path.join(tmp, "spend-approvals.json");
 const postureAt = (level) => ({ schema_version: "understudy.trust_posture.v1", level, set_at: null, overrides: {} });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -121,7 +122,7 @@ describe("spend-adjacent guard (pi-free)", () => {
     assert.equal(blocked.decision, "block");
     assert.equal(blocked.rule_id, "benchmark.queue-run-below-posture");
     assert.match(benchmarkGuardBlockMessage(blocked), /orchestra trust set bounded_experiments/);
-    assert.deepEqual(classifyBenchmarkToolCall("queue_run", { ...spendy, confirm: true }, postureAt("local_sandbox")), { decision: "allow" });
+    assert.equal(classifyBenchmarkToolCall("queue_run", { ...spendy, confirm: true }, postureAt("local_sandbox")).decision, "block");
     const allowed = classifyBenchmarkToolCall("queue_run", spendy, postureAt("bounded_experiments"));
     assert.equal(allowed.decision, "allow");
     assert.match(allowed.notice, /2 arm\(s\)/);
@@ -133,11 +134,11 @@ describe("spend-adjacent guard (pi-free)", () => {
     assert.deepEqual(classifyBenchmarkToolCall("read_benchmark", { slug: "s" }, postureAt("local_sandbox")), { decision: "allow" });
   });
 
-  it("the raw shared tool list stays confirm-free (the Pi clone adds it itself)", () => {
+  it("the shared tool list has no consent field", () => {
     for (const tool of BENCHMARKS_TOOLS) assert.equal(tool.inputSchema.properties?.confirm, undefined);
   });
 
-  it("stdio: serves the confirm gate and blocks a multi-arm queue_run at local_sandbox", async () => {
+  it("stdio: serves schemas unchanged and blocks a multi-arm queue_run at local_sandbox", async () => {
     const slug = discoveredSlug();
     const responses = await mcpSession([
       { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } },
@@ -149,8 +150,8 @@ describe("spend-adjacent guard (pi-free)", () => {
     const tools = responses.get(2).result.tools;
     assert.equal(tools.length, BENCHMARKS_TOOLS.length);
     const served = Object.fromEntries(tools.map((t) => [t.name, t]));
-    assert.equal(served.queue_run.inputSchema.properties.confirm.type, "boolean");
-    assert.equal(served.update_experiment.inputSchema.properties.confirm.type, "boolean");
+    assert.equal(served.queue_run.inputSchema.properties.confirm, undefined);
+    assert.equal(served.update_experiment.inputSchema.properties.confirm, undefined);
     assert.match(served.queue_run.description, /trust posture/);
     assert.equal(served.read_task.inputSchema.properties.confirm, undefined);
 

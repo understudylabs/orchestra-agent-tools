@@ -5,7 +5,16 @@
  * once, and every spend/upload/traffic gate consults it instead of
  * prompting. Visible (`trust show`) and reversible (`trust set`).
  */
+import { createInterface } from "node:readline/promises";
+
 import type { Command } from "commander";
+
+import {
+  SPEND_APPROVAL_TTL_MS,
+  issueSpendApproval,
+  listPendingSpendRequests,
+  spendApprovalsPath,
+} from "../config/spend-approval.js";
 
 import {
   TRUST_LEVELS,
@@ -87,4 +96,73 @@ export function registerTrustCommand(program: Command): void {
         console.log(JSON.stringify({ posture, resolved: resolveTrustBoundaries(posture) }, null, 2));
       },
     );
+
+  trust
+    .command("approve-spend")
+    .description(
+      "Approve ONE blocked spend-adjacent benchmark request without raising the posture. Interactive: run it " +
+        `yourself in a terminal and answer the prompt. Issues a single-use approval for that exact request, valid ${
+          SPEND_APPROVAL_TTL_MS / 60_000
+        } minutes; the same request then goes through once.`,
+    )
+    .option("--request <id>", "Pending request id (or a unique prefix) to review; defaults to the most recent")
+    .option("--list", "List pending requests without prompting")
+    .action(async (options: { request?: string; list?: boolean }) => {
+      const pending = listPendingSpendRequests();
+      if (options.list) {
+        console.log(
+          JSON.stringify(
+            { file: spendApprovalsPath(), pending: pending.map((p) => ({ id: p.digest.slice(0, 12), ...p })) },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      if (!process.stdin.isTTY || !process.stdout.isTTY) {
+        console.error(
+          "trust approve-spend: needs an interactive terminal. Run it yourself and answer the prompt " +
+            "(or raise the posture with `orchestra trust set bounded_experiments`).",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      if (pending.length === 0) {
+        console.error("trust approve-spend: no blocked spend requests are waiting.");
+        return;
+      }
+      const matches = options.request
+        ? pending.filter((p) => p.digest.startsWith(options.request!.toLowerCase()))
+        : pending.slice(0, 1);
+      if (matches.length !== 1) {
+        console.error(
+          `trust approve-spend: ${matches.length === 0 ? "no" : "more than one"} pending request matches ` +
+            `"${options.request}". See \`orchestra trust approve-spend --list\`.`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const request = matches[0];
+      console.log(`Pending request ${request.digest.slice(0, 12)} (blocked at ${request.requested_at}):`);
+      console.log(`  ${request.summary}`);
+      if (pending.length > 1 && !options.request) {
+        console.log(`(${pending.length - 1} older request(s) waiting; see --list and --request.)`);
+      }
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      let answer = "";
+      try {
+        answer = (await rl.question("Approve this one request? Type \"yes\" to approve: ")).trim().toLowerCase();
+      } finally {
+        rl.close();
+      }
+      if (answer !== "yes") {
+        console.log("Not approved.");
+        return;
+      }
+      const approval = issueSpendApproval(request.digest);
+      console.log(
+        `Approved once, until ${approval.expires_at}. Ask the agent to make the same request again; ` +
+          "the approval is used up by that one call.",
+      );
+    });
 }

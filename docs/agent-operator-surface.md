@@ -122,8 +122,12 @@ with per-boundary overrides (`allow_provider_upload`,
 benchmark-lab tools consult it: spend-adjacent `queue_run` shapes and
 experiment approval/verdict patches **proceed with a visible one-line notice**
 (arm count, rough cost estimate) at `bounded_experiments`+, and below that
-return the single-action guidance to raise the posture (`confirm: true` after
-explicit in-chat consent remains a per-call escape hatch). The run executor
+are blocked with the posture change that would allow them. Tool arguments
+never carry consent. To let one blocked request through without raising the
+posture, the operator runs `orchestra trust approve-spend` in a terminal,
+reviews the recorded request and types `yes`; that issues a single-use
+approval for that exact request, valid for 15 minutes
+(`~/.understudy/spend-approvals.json`). The run executor
 reads the same posture for the spend stop-loss: **no default cap at any
 level**; when `allow_spend_usd_per_run` is set it warns-and-records at 1x
 (`spend_warning` event, run continues) and stops only at 2x (`spend_stop`
