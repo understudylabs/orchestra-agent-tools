@@ -13,6 +13,18 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [0.10.19] — 2026-12-03
+
+### Changed
+
+- Benchmark spend below the `bounded_experiments` trust posture now requires operator approval. Multi-arm or multi-rollout `queue_run` calls, implicit all-task runs, and `update_experiment` changes to approval, status or verdict stay blocked below that posture, in the embedded chat and on the benchmarks MCP server. The `confirm` argument is removed from `queue_run` and `update_experiment`; extra arguments no longer affect the check.
+- The block message names the posture change: `orchestra trust set bounded_experiments`.
+
+### Added
+
+- `orchestra trust approve-spend` lets the operator approve one blocked benchmark request from an interactive terminal without raising the posture. The approval is single-use, expires after 15 minutes, and applies only to the exact request shown. `--list` lists pending requests and `--request <id>` picks one. Pending requests and approvals are stored in `~/.understudy/spend-approvals.json` (override with `UNDERSTUDY_SPEND_APPROVALS_FILE`).
+- The command guard blocks `trust approve-spend` and writes to the spend approvals file from agent shell commands.
+
 ## [0.10.18] — 2026-12-02
 
 ### Fixed
