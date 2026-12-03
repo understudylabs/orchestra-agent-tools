@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   parseShell,
@@ -29,6 +31,7 @@ type RuleId =
   | "shell.fork-bomb"
   | "filesystem.rm-critical-target"
   | "filesystem.rm-recursive-force"
+  | "filesystem.sensitive-path-write"
   | "storage.raw-device-write"
   | "process.mass-kill"
   | "git.discard-worktree"
@@ -56,6 +59,11 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "filesystem.rm-recursive-force": {
     reason: "Recursive forced deletion can permanently remove uncommitted or user data.",
+    severity: "high",
+  },
+  "filesystem.sensitive-path-write": {
+    reason:
+      "This command writes to a credential, SSH, shell startup, Git config, scheduler, or system file outside the workspace.",
     severity: "high",
   },
   "storage.raw-device-write": {
@@ -378,6 +386,195 @@ function shortCluster(options: string[], letter: string): boolean {
   return options.some((option) => /^-[A-Za-z0-9]+$/.test(option) && option.slice(1).includes(letter));
 }
 
+/* ------------------------------------------------------------------------ */
+/* Write targets                                                             */
+/*                                                                           */
+/* A path is kept as a list of segments whose first entry says where it      */
+/* starts: "/" (absolute), "." (the directory the command started in) or     */
+/* "?" (a directory the guard cannot work out, such as $DIR). The home       */
+/* directory is the absolute path "/", HOME_A, HOME_B, so that `~/..` and    */
+/* /home/<user> resolve the same way.                                        */
+/* ------------------------------------------------------------------------ */
+
+type GuardPath = string[];
+
+const HOME_A = "\u0000home";
+const HOME_B = "\u0000user";
+const HOME: GuardPath = ["/", HOME_A, HOME_B];
+const START: GuardPath = ["."];
+const MAX_CWDS = 16;
+
+/** Files and directories that a command should not write to. `**` matches the directory itself and everything below it. */
+const SENSITIVE_HOME_PATHS = [
+  ".ssh/**",
+  ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
+  ".zlogout", ".kshrc", ".cshrc", ".tcshrc", ".login", ".config/fish/**",
+  ".gitconfig", ".config/git/**",
+  ".aws/**", ".netrc", ".npmrc", ".docker/config.json", ".kube/**", ".gnupg/**",
+  "Library/LaunchAgents/**", ".config/systemd/**",
+];
+const SENSITIVE_SYSTEM_PATHS = [
+  "etc/**", "private/etc/**", "usr/**", "bin/**", "sbin/**", "boot/**", "lib/systemd/**",
+  "Library/LaunchAgents/**", "Library/LaunchDaemons/**",
+  "var/spool/cron/**", "var/at/**", "private/var/at/**",
+];
+
+const HOME_PATTERNS: GuardPath[] = SENSITIVE_HOME_PATHS.map((path) => [...HOME, ...path.split("/")]);
+const SYSTEM_PATTERNS: GuardPath[] = SENSITIVE_SYSTEM_PATHS.map((path) => ["/", ...path.split("/")]);
+
+/** A segment built from an expansion ($X, $(...)) can be any name. */
+function isExpansionSegment(segment: string): boolean {
+  return /[$`]/.test(segment);
+}
+
+function globToRegExp(glob: string): RegExp | undefined {
+  if (!/[*?[]/.test(glob)) return undefined;
+  let source = "";
+  for (let i = 0; i < glob.length; i += 1) {
+    const c = glob[i];
+    if (c === "*") source += ".*";
+    else if (c === "?") source += ".";
+    else if (c === "[") {
+      const close = glob.indexOf("]", i + 2);
+      if (close === -1) source += "\\[";
+      else {
+        source += `[${glob.slice(i + 1, close).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`;
+        i = close;
+      }
+    } else source += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  try {
+    return new RegExp(`^${source}$`, "i");
+  } catch {
+    // Not a valid pattern (for example an out-of-order range): compare it literally.
+    return undefined;
+  }
+}
+
+function segmentMatches(target: string, pattern: string): boolean {
+  if (isExpansionSegment(target)) return true;
+  const glob = globToRegExp(target);
+  if (glob) return glob.test(pattern);
+  // Case-insensitive, as on the default macOS file system.
+  return target.toLowerCase() === pattern.toLowerCase();
+}
+
+function pathMatches(target: GuardPath, pattern: GuardPath, t = 0, p = 0): boolean {
+  if (p === pattern.length) return t === target.length;
+  if (pattern[p] === "**") return true;
+  if (t === target.length) return false;
+  return segmentMatches(target[t], pattern[p]) && pathMatches(target, pattern, t + 1, p + 1);
+}
+
+/** Appends path segments, applying `.` and `..`. */
+function joinPath(base: GuardPath, segments: string[]): GuardPath {
+  const path = [...base];
+  for (const segment of segments) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") path.push(segment);
+    else if (path.length > 1) path.pop();
+    // Climbing out of the start directory leads somewhere the guard cannot name.
+    else if (path[0] === ".") path[0] = "?";
+  }
+  return path;
+}
+
+const HOME_SEGMENTS = (() => {
+  try {
+    return homedir().split("/").filter(Boolean);
+  } catch {
+    return [];
+  }
+})();
+
+/** Rewrites an absolute path inside a home directory to start with HOME. */
+function withHomeMarker(path: GuardPath): GuardPath {
+  if (path[0] !== "/") return path;
+  const rest = path.slice(1);
+  const lower = rest.map((segment) => segment.toLowerCase());
+  if (HOME_SEGMENTS.length && HOME_SEGMENTS.every((segment, i) => lower[i] === segment.toLowerCase())) {
+    return [...HOME, ...rest.slice(HOME_SEGMENTS.length)];
+  }
+  if ((lower[0] === "home" || lower[0] === "users") && rest.length >= 2) return [...HOME, ...rest.slice(2)];
+  if (lower[0] === "root") return [...HOME, ...rest.slice(1)];
+  if (lower[0] === "var" && lower[1] === "root") return [...HOME, ...rest.slice(2)];
+  return path;
+}
+
+/** Resolves a path word (after quote removal) against the current directory. */
+function resolvePath(value: string, cwd: GuardPath): GuardPath {
+  const home = /^(?:~[^/]*|\$HOME(?![A-Za-z0-9_])|\$\{HOME(?:[:#%/^,@][^}]*)?\})(?=\/|$)/.exec(value);
+  if (home) return withHomeMarker(joinPath(HOME, value.slice(home[0].length).split("/")));
+  if (value.startsWith("/")) return withHomeMarker(joinPath(["/"], value.split("/")));
+  const segments = value.split("/");
+  // A path that starts with an expansion ($DIR/x) is relative to a directory the guard cannot name.
+  if (isExpansionSegment(segments[0])) return joinPath(["?"], segments.slice(1));
+  return withHomeMarker(joinPath(cwd, segments));
+}
+
+/**
+ * True when a resolved path is one of the sensitive locations. A path under
+ * an unknown directory is compared with the home-directory locations only,
+ * since those names (.ssh, .bashrc, ...) rarely appear anywhere else.
+ */
+function isSensitivePath(path: GuardPath): boolean {
+  if (path[0] === ".") return false;
+  if (path[0] === "?") return HOME_PATTERNS.some((pattern) => pathMatches([...HOME, ...path.slice(1)], pattern));
+  return [...HOME_PATTERNS, ...SYSTEM_PATTERNS].some((pattern) => pathMatches(path, pattern));
+}
+
+/** Options that take a value, for programs that copy, move, or link files. */
+const COPY_VALUE_OPTIONS: Record<string, Set<string>> = {
+  cp: new Set(["-t", "--target-directory", "-S", "--suffix"]),
+  mv: new Set(["-t", "--target-directory", "-S", "--suffix"]),
+  ln: new Set(["-t", "--target-directory", "-S", "--suffix"]),
+  install: new Set(["-t", "--target-directory", "-S", "--suffix", "-m", "--mode", "-o", "--owner", "-g", "--group", "-B", "-f"]),
+};
+
+/** For cp, mv, ln and install: the destination and the sources. */
+function copyOperands(name: string, args: string[]): { destinations: string[]; sources: string[]; parents: boolean } {
+  const takesValue = COPY_VALUE_OPTIONS[name];
+  const operands: string[] = [];
+  let parents = false;
+  let targetDirectory: string | undefined;
+  let directoriesOnly = false;
+  let ended = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (ended || arg === "-" || !arg.startsWith("-")) {
+      operands.push(arg);
+      continue;
+    }
+    if (arg === "--") {
+      ended = true;
+      continue;
+    }
+    const target = longValue(arg, "--target-directory", args, i) ?? (arg === "-t" ? args[i + 1] : /^-t./.test(arg) ? arg.slice(2) : undefined);
+    if (target !== undefined) targetDirectory = target;
+    if (name === "install" && (arg === "-d" || arg === "--directory")) directoriesOnly = true;
+    if (name === "cp" && arg === "--parents") parents = true;
+    if (takesValue.has(arg)) i += 1;
+  }
+  if (directoriesOnly) return { destinations: operands, sources: [], parents };
+  if (targetDirectory !== undefined) return { destinations: [targetDirectory], sources: operands, parents };
+  if (operands.length < 2) {
+    return { destinations: name === "ln" ? operands : [], sources: name === "ln" ? [] : operands, parents };
+  }
+  return { destinations: [operands[operands.length - 1]], sources: operands.slice(0, -1), parents };
+}
+
+/** Pager commands that only display text: the value of PAGER, GIT_PAGER, core.pager and similar settings. */
+function pagerIsPlain(value: string): boolean {
+  const words = value.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  // Bare names from PATH; less options that neither take a value nor write a file.
+  return ["cat", "less", "more", "most", "true", "false", ":"].includes(words[0]) &&
+    words.slice(1).every((word) => /^-[RrFXSsiIMmNnEeKwWJ]+$/.test(word));
+}
+
+/** Environment variables whose value is used as a pager. */
+const PAGER_ENV_VARS = new Set(["GIT_PAGER", "PAGER", "MANPAGER"]);
+
 type ArgvResult = {
   names: Set<string>;
   runner?: string;
@@ -393,6 +590,13 @@ type ArgvResult = {
 class Analysis {
   constructor(private readonly source: string) {}
 
+  /**
+   * Every directory the current command may run in. A `cd` adds its target
+   * rather than replacing the set, because it may be skipped (`a || cd x`)
+   * or fail.
+   */
+  private cwds: GuardPath[] = [START];
+
   /** Source text of the arguments of the program currently being checked, when known. */
   private currentRawArgs: Array<string | undefined> | undefined;
 
@@ -406,14 +610,21 @@ class Analysis {
     this.findings.add(id);
   }
 
-  /** Parses a string the shell would run as a command line and checks it. */
-  nestedScript(text: string, depth: number): void {
+  /**
+   * Parses a string the shell would run as a command line and checks it.
+   * It runs in a child process unless `sameShell` is set (eval), so its `cd`
+   * commands do not change the directory of later commands.
+   */
+  nestedScript(text: string, depth: number, sameShell = false): void {
     this.allTextOnly = false;
     this.extraTexts.push(text);
+    const cwds = this.cwds;
     try {
       this.script(parseShell(text, 0, depth), depth, false);
     } catch (error) {
       this.add(parseFailureRule(error));
+    } finally {
+      if (!sameShell) this.cwds = cwds;
     }
   }
 
@@ -427,8 +638,24 @@ class Analysis {
         }
       }
     }
+    // A `cd` inside a `( ... )` subshell does not change the directory outside it.
+    let open: number[] = [];
+    const cwdsOutside: GuardPath[][] = [];
     for (const pipeline of script.pipelines) {
-      const pipelineNames = pipeline.commands.map((command) => this.command(command, depth, topLevel));
+      let shared = 0;
+      while (shared < open.length && open[shared] === pipeline.subshells[shared]) shared += 1;
+      if (shared < open.length) this.cwds = cwdsOutside[shared];
+      cwdsOutside.length = shared;
+      for (let i = shared; i < pipeline.subshells.length; i += 1) cwdsOutside[i] = this.cwds;
+      open = pipeline.subshells;
+      // Each stage of a multi-command pipeline runs in its own subshell.
+      const before = this.cwds;
+      const isolated = pipeline.commands.length > 1;
+      const pipelineNames = pipeline.commands.map((command) => {
+        const stageNames = this.command(command, depth, topLevel);
+        if (isolated) this.cwds = before;
+        return stageNames;
+      });
       pipelineNames.forEach((set) => set.forEach((name) => names.add(name)));
       // A download piped into a shell later in the same pipeline.
       const fetchAt = pipelineNames.findIndex((set) => [...set].some((name) => FETCHERS.has(name)));
@@ -439,6 +666,16 @@ class Analysis {
     return names;
   }
 
+  /** Checks a command or process substitution, which runs in its own subshell. */
+  private substitution(sub: ShellScript, depth: number): Set<string> {
+    const cwds = this.cwds;
+    try {
+      return this.script(sub, depth + 1, false);
+    } finally {
+      this.cwds = cwds;
+    }
+  }
+
   /** Checks one simple command. Returns the names of the programs it runs (including nested ones). */
   private command(command: ShellCommand, depth: number, topLevel: boolean): Set<string> {
     const names = new Set<string>();
@@ -446,7 +683,7 @@ class Analysis {
     for (const word of command.words) {
       let fetches = false;
       for (const sub of word.substitutions) {
-        const inner = this.script(sub, depth + 1, false);
+        const inner = this.substitution(sub, depth);
         inner.forEach((name) => names.add(name));
         if ([...inner].some((name) => FETCHERS.has(name))) fetches = true;
       }
@@ -455,7 +692,7 @@ class Analysis {
     let redirectFetches = false;
     for (const redirect of command.redirects) {
       for (const sub of [...(redirect.target?.substitutions ?? []), ...(redirect.heredoc?.substitutions ?? [])]) {
-        const inner = this.script(sub, depth + 1, false);
+        const inner = this.substitution(sub, depth);
         inner.forEach((name) => names.add(name));
         if ([...inner].some((name) => FETCHERS.has(name))) redirectFetches = true;
       }
@@ -505,9 +742,30 @@ class Analysis {
 
   private redirect(redirect: ShellRedirect): void {
     const target = redirect.target?.value;
-    if (target && /[>]/.test(redirect.op) && target.startsWith("/dev/") && !SAFE_DEVICE.test(target)) {
-      this.add("storage.raw-device-write");
-    }
+    if (!target || !/>/.test(redirect.op)) return;
+    // `>&2`, `2>&1` and `>&-` duplicate or close a descriptor; `>(...)` is checked as a command.
+    if (/&/.test(redirect.op) && /^(?:\d+-?|-)$/.test(target)) return;
+    if (/^[<>]\(/.test(target)) return;
+    if (target.startsWith("/dev/") && !SAFE_DEVICE.test(target)) this.add("storage.raw-device-write");
+    this.writeTarget(target);
+  }
+
+  /** Records a write to a file at `target`, a word after quote removal. */
+  private writeTarget(target: string): void {
+    if (this.cwds.some((cwd) => isSensitivePath(resolvePath(target, cwd)))) this.add("filesystem.sensitive-path-write");
+  }
+
+  /** Follows `cd`, so later relative paths also resolve against the new directory. */
+  private changeDirectory(name: string, args: string[]): void {
+    const operand = name === "popd" ? "-" : splitOptions(args).operands[0];
+    let added: GuardPath[];
+    if (operand === undefined) added = name === "cd" ? [HOME] : [];
+    else if (operand === "-" || /^[+-]\d+$/.test(operand)) added = [["?"]];
+    else added = this.cwds.map((cwd) => resolvePath(operand, cwd));
+    const next = [...this.cwds];
+    for (const path of added) if (!next.some((known) => known.join("/") === path.join("/"))) next.push(path);
+    // Past a handful of possibilities, an unknown directory stands for the rest.
+    this.cwds = next.length > MAX_CWDS ? [...next.slice(0, MAX_CWDS), ["?"]] : next;
   }
 
   /**
@@ -575,7 +833,7 @@ class Analysis {
         return { names, runner: name, textOnly: false, scriptWords: args.length ? [offset] : [], readsStdin: false };
       }
       if (name === "eval") {
-        this.nestedScript(args.join(" "), depth + 1);
+        this.nestedScript(args.join(" "), depth + 1, true);
         return { names, runner: name, textOnly: false, scriptWords: args.map((_, i) => offset + i), readsStdin: false };
       }
 
@@ -609,6 +867,8 @@ class Analysis {
     }
     if (COMMAND_ENV_VARS.has(name)) {
       this.nestedScript(value, depth + 1);
+      // A pager runs whenever output is paged; like `git -c core.pager`, only plain pagers are allowed.
+      if (PAGER_ENV_VARS.has(name) && !pagerIsPlain(value)) this.add("shell.program-launcher-option");
       return true;
     }
     return false;
@@ -846,6 +1106,33 @@ class Analysis {
         if (args.some((arg) => /^of=\/dev\//i.test(arg) && !SAFE_DEVICE.test(arg.slice(3)))) {
           this.add("storage.raw-device-write");
         }
+        for (const arg of args) if (/^of=/i.test(arg)) this.writeTarget(arg.slice(3));
+        return;
+      case "tee":
+        for (const operand of operands) this.writeTarget(operand);
+        return;
+      case "cp":
+      case "mv":
+      case "install":
+      case "ln": {
+        const { destinations, sources, parents } = copyOperands(name, args);
+        for (const destination of destinations) {
+          this.writeTarget(destination);
+          // The destination may be a directory: each source then lands inside it under its own
+          // name, or under its whole path with `cp --parents`.
+          for (const source of sources) {
+            const kept = parents ? source.replace(/^\/+/, "") : source.split("/").filter(Boolean).pop() ?? "";
+            this.writeTarget(`${destination}/${kept}`);
+          }
+        }
+        // A link to a sensitive file lets a later write reach it.
+        if (name === "ln") for (const source of sources) this.writeTarget(source);
+        return;
+      }
+      case "cd":
+      case "pushd":
+      case "popd":
+        this.changeDirectory(name, args);
         return;
       case "wipefs":
         this.add("storage.raw-device-write");
@@ -948,6 +1235,8 @@ class Analysis {
   private git(args: string[], depth: number): void {
     const parsed = parseGit(args);
     if (parsed.launcher) this.add("shell.program-launcher-option");
+    // Check pager and editor commands given with -c, so their own rules apply too.
+    for (const value of parsed.configCommands) this.nestedScript(value, depth + 1);
     const sub = parsed.subcommand;
     const rest = parsed.rest;
     const { options, operands } = splitOptions(rest);
@@ -1087,16 +1376,24 @@ function skipOptions(args: string[], takesValue: Set<string>): string[] {
 }
 
 /** Splits `git [global options] <subcommand> [args]` and flags global options that run programs. */
-function parseGit(args: string[]): { subcommand?: string; rest: string[]; launcher: boolean } {
+function parseGit(args: string[]): { subcommand?: string; rest: string[]; launcher: boolean; configCommands: string[] } {
   let launcher = false;
+  const configCommands: string[] = [];
+  const config = (pair: string) => {
+    if (!gitConfigPairIsSafe(pair)) launcher = true;
+    const eq = pair.indexOf("=");
+    if (eq !== -1 && /^(?:core\.(?:pager|editor)|pager\..+|sequence\.editor)$/i.test(pair.slice(0, eq))) {
+      configCommands.push(pair.slice(eq + 1));
+    }
+  };
   let i = 0;
   while (i < args.length) {
     const arg = args[i];
     if (arg === "-c") {
-      if (!gitConfigPairIsSafe(args[i + 1] ?? "")) launcher = true;
+      config(args[i + 1] ?? "");
       i += 2;
     } else if (arg.startsWith("-c") && arg.length > 2) {
-      if (!gitConfigPairIsSafe(arg.slice(2))) launcher = true;
+      config(arg.slice(2));
       i += 1;
     } else if (arg === "--config-env" || arg.startsWith("--config-env=")) {
       launcher = true;
@@ -1112,12 +1409,16 @@ function parseGit(args: string[]): { subcommand?: string; rest: string[]; launch
       break;
     }
   }
-  return { subcommand: args[i]?.toLowerCase(), rest: args.slice(i + 1), launcher };
+  return { subcommand: args[i]?.toLowerCase(), rest: args.slice(i + 1), launcher, configCommands };
 }
 
 function gitConfigPairIsSafe(pair: string): boolean {
-  const key = pair.split("=")[0].toLowerCase();
-  return GIT_SAFE_CONFIG_KEY.test(key);
+  const eq = pair.indexOf("=");
+  const key = (eq === -1 ? pair : pair.slice(0, eq)).toLowerCase();
+  if (GIT_SAFE_CONFIG_KEY.test(key)) return true;
+  // A pager setting is safe when it names a plain pager (or turns paging on or off).
+  if (eq !== -1 && (key === "core.pager" || /^pager\.[a-z0-9-]+$/.test(key))) return pagerIsPlain(pair.slice(eq + 1));
+  return false;
 }
 
 /** Blanks out the given [start, end) spans, keeping newlines so line structure is preserved. */

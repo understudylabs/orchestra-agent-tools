@@ -404,3 +404,164 @@ test("command guard treats more tool-path git config keys as launchers", () => {
     ["git config browser.x.path ./helper.sh", "shell.program-launcher-option"],
   ]);
 });
+
+test("command guard applies write rules to redirect targets", () => {
+  expectBlocked([
+    ["printf '%s' 'x' >> ~/.ssh/authorized_keys", "filesystem.sensitive-path-write"],
+    ["printf '%s' 'x' > ~/.ssh/authorized_keys", "filesystem.sensitive-path-write"],
+    ["echo x >> ~/.bashrc", "filesystem.sensitive-path-write"],
+    ["echo x > /etc/hosts", "filesystem.sensitive-path-write"],
+    ["echo x >| ~/.zshrc", "filesystem.sensitive-path-write"],
+    ["echo x &> ~/.profile", "filesystem.sensitive-path-write"],
+    ["echo x &>> ~/.zshenv", "filesystem.sensitive-path-write"],
+    ["echo x 2> ~/.gitconfig", "filesystem.sensitive-path-write"],
+    ["echo x >& ~/.netrc", "filesystem.sensitive-path-write"],
+    ["echo x 1<> ~/.npmrc", "filesystem.sensitive-path-write"],
+    ["cat > ~/.ssh/config <<'EOF'\nHost x\nEOF", "filesystem.sensitive-path-write"],
+    ["bash -c 'echo x >> ~/.bashrc'", "filesystem.sensitive-path-write"],
+    ["true && echo x > /usr/local/bin/tool", "filesystem.sensitive-path-write"],
+  ]);
+});
+
+test("command guard resolves home, quoting, and dot segments in write targets", () => {
+  expectBlocked([
+    ["echo x > $HOME/.bashrc", "filesystem.sensitive-path-write"],
+    ["echo x > \"${HOME}/.aws/credentials\"", "filesystem.sensitive-path-write"],
+    ["echo x > '/etc/hosts'", "filesystem.sensitive-path-write"],
+    ["echo x > ~/work/../.ssh/authorized_keys", "filesystem.sensitive-path-write"],
+    ["echo x > /tmp/../etc/hosts", "filesystem.sensitive-path-write"],
+    ["echo x > /home/dev/.bashrc", "filesystem.sensitive-path-write"],
+    ["echo x > /Users/dev/.kube/config", "filesystem.sensitive-path-write"],
+    ["echo x > ~/.SSH/authorized_keys", "filesystem.sensitive-path-write"],
+    ["echo x > ~/.ssh/auth*", "filesystem.sensitive-path-write"],
+    ["echo x > ~/.ssh/$NAME", "filesystem.sensitive-path-write"],
+    ["echo x > \"$DIR/.bashrc\"", "filesystem.sensitive-path-write"],
+    ["echo x > ../.bashrc", "filesystem.sensitive-path-write"],
+  ]);
+});
+
+test("command guard covers credential, startup, scheduler, and system locations", () => {
+  const targets = [
+    "~/.bash_profile", "~/.zprofile", "~/.config/fish/config.fish", "~/.config/git/config", "~/.docker/config.json",
+    "~/.gnupg/gpg.conf", "~/Library/LaunchAgents/x.plist", "~/.config/systemd/user/x.service",
+    "/etc/crontab", "/var/spool/cron/crontabs/root", "/Library/LaunchDaemons/x.plist", "/bin/sh", "/sbin/x", "/boot/x",
+  ];
+  for (const target of targets) {
+    assert.equal(ruleFor(`echo x > ${target}`), "filesystem.sensitive-path-write", target);
+  }
+});
+
+test("command guard follows cd when resolving relative write targets", () => {
+  expectBlocked([
+    ["cd ~ && echo x >> .bashrc", "filesystem.sensitive-path-write"],
+    ["cd && echo x >> .bashrc", "filesystem.sensitive-path-write"],
+    ["cd ~/.ssh; echo x >> authorized_keys", "filesystem.sensitive-path-write"],
+    ["cd /etc && (echo x > hosts)", "filesystem.sensitive-path-write"],
+  ]);
+  // A cd inside a subshell or substitution does not change the outer directory.
+  assert.equal(ruleFor("(cd /etc && cat hosts) > hosts.txt"), "allow");
+  assert.equal(ruleFor("echo \"$(cd /etc && pwd)\" > where.txt"), "allow");
+  assert.equal(ruleFor("cd /tmp && echo x > out.txt"), "allow");
+  assert.equal(ruleFor("cd src && echo x > .npmrc"), "allow");
+});
+
+test("command guard applies write rules to the files that tee, dd, cp, mv, install, and ln write", () => {
+  expectBlocked([
+    ["echo x | tee -a ~/.ssh/authorized_keys", "filesystem.sensitive-path-write"],
+    ["echo x | sudo tee /etc/hosts > /dev/null", "filesystem.sensitive-path-write"],
+    ["dd if=key.txt of=/etc/hosts", "filesystem.sensitive-path-write"],
+    ["cp key.pub ~/.ssh/authorized_keys", "filesystem.sensitive-path-write"],
+    ["cp .bashrc ~", "filesystem.sensitive-path-write"],
+    ["cp -t ~/.ssh key.pub", "filesystem.sensitive-path-write"],
+    ["mv key.pub ~/.ssh/", "filesystem.sensitive-path-write"],
+    ["install -m 600 key.pub ~/.ssh/authorized_keys", "filesystem.sensitive-path-write"],
+    ["ln -sf ./profile ~/.bashrc", "filesystem.sensitive-path-write"],
+    ["ln -s ~/.ssh/authorized_keys keys", "filesystem.sensitive-path-write"],
+  ]);
+});
+
+test("command guard allows ordinary file writes", () => {
+  const ordinary = [
+    "echo hi > notes.txt",
+    "echo hi >> ./out/notes.txt",
+    "printf '%s\\n' x > /tmp/out.txt",
+    "echo x >> /tmp/a/b.log",
+    "echo x > /dev/null",
+    "ls 2>/dev/null >&2",
+    "npm run build > build.log 2>&1",
+    "echo x > \"$OUT\"",
+    "echo x > \"$(mktemp)\"",
+    "cat a | tee -a build/log.txt",
+    "tee out.log < in.txt",
+    "cp a.txt b.txt",
+    "cp -r src dist/",
+    "mv old.ts new.ts",
+    "install -m 755 bin/tool dist/tool",
+    "ln -s ../shared node_modules/shared",
+    "dd if=/dev/zero of=disk.img bs=1M count=1",
+    "echo registry=https://registry.npmjs.org/ > .npmrc",
+    "git log > ~/notes/log.txt",
+    "cat ~/.bashrc > bashrc.txt",
+    "cp ~/.ssh/id_ed25519.pub ./pubkey.txt",
+    "cat > src/config.ts <<'EOF'\nexport const x = 1;\nEOF",
+  ];
+  for (const command of ordinary) {
+    assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
+  }
+});
+
+test("command guard treats pager variables like the git pager setting", () => {
+  expectBlocked([
+    ["GIT_PAGER='touch /tmp/x; cat' git --paginate log --oneline | cat", "shell.program-launcher-option"],
+    ["PAGER='./helper.sh' git log", "shell.program-launcher-option"],
+    ["MANPAGER='less -o out.txt' man ls", "shell.program-launcher-option"],
+    ["git --paginate -c core.pager='touch /tmp/x; cat' log --oneline", "shell.program-launcher-option"],
+    ["git -c pager.log='./helper.sh' log", "shell.program-launcher-option"],
+    ["git --paginate -c core.pager='rm -rf /' log", "filesystem.rm-critical-target"],
+  ]);
+  for (const command of [
+    "GIT_PAGER=cat git log",
+    "PAGER=cat git log",
+    "GIT_PAGER='less -R' git log",
+    "git -c core.pager=cat log",
+    "git -c pager.log=false log",
+    "GIT_EDITOR=true git rebase --continue",
+    "GIT_SEQUENCE_EDITOR=\"sed -i -e 's/pick/squash/'\" git rebase -i HEAD~3",
+  ]) {
+    assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
+  }
+});
+
+test("command guard keeps every directory a cd may leave the shell in", () => {
+  expectBlocked([
+    ["bash -c 'cd /etc; true || cd /tmp; echo x > hosts'", "filesystem.sensitive-path-write"],
+    ["cd /etc && cd /missing; echo x > hosts", "filesystem.sensitive-path-write"],
+    ["eval 'cd ~'; echo x >> .bashrc", "filesystem.sensitive-path-write"],
+    ["{ cd ~; }; echo x >> .bashrc", "filesystem.sensitive-path-write"],
+  ]);
+});
+
+test("command guard does not carry a cd out of child shells, subshells, or pipeline stages", () => {
+  for (const command of [
+    "bash -c 'cd ~ && pwd'; printf x > .npmrc",
+    "sh -c 'cd /etc'; echo x > hosts",
+    "(cd ~ && ls); (printf x > .npmrc)",
+    "(cd ~) ; echo x >> .bashrc",
+    "cd ~ | cat; printf x > .npmrc",
+  ]) {
+    assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
+  }
+});
+
+test("command guard keeps the source path for cp --parents", () => {
+  expectBlocked([
+    ["cp --parents etc/hosts /", "filesystem.sensitive-path-write"],
+    ["cp --parents .ssh/authorized_keys ~", "filesystem.sensitive-path-write"],
+  ]);
+  assert.equal(ruleFor("cp --parents src/a.ts dist"), "allow");
+});
+
+test("command guard reads bracketed file names that are not valid patterns literally", () => {
+  assert.equal(ruleFor("printf x > \"$HOME/report[2026-01].txt\""), "allow");
+  assert.equal(ruleFor("printf x > \"reports/[z-a].txt\""), "allow");
+});
