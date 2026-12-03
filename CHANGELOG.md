@@ -13,6 +13,13 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [0.10.18] — 2026-12-02
+
+### Fixed
+
+- Apply command guard rules to redirect targets and to files written by common copy and write tools (`tee`, `dd`, `cp`, `mv`, `install`, `ln`).
+- Treat the `GIT_PAGER`, `PAGER` and `MANPAGER` environment variables like the `core.pager` config option.
+
 ## [0.10.17] — 2026-12-01
 
 ### Fixed
