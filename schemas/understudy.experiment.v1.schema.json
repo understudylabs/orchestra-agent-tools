@@ -58,8 +58,8 @@
       "additionalProperties": true,
       "properties": {
         "method": {
-          "enum": ["sft", "lora", "distill", "rl", "prompt_only", "none"],
-          "description": "Training method; prompt_only = no weights change (GEPA/prompt experiments); none = baseline-only record."
+          "enum": ["sft", "lora", "distill", "rl", "graft", "prompt_only", "none"],
+          "description": "Training method; graft = weight-space donor grafting (e.g. Fisher-masked grafting onto an RL checkpoint); prompt_only = no weights change (GEPA/prompt experiments); none = baseline-only record."
         },
         "base_model": {
           "type": "string",
@@ -105,6 +105,16 @@
         "ref": { "type": "string", "minLength": 1, "description": "Where it lives (provider model id, local path, registry ref)." },
         "sha256": { "type": "string", "minLength": 1, "description": "Content hash of the artifact (or of its manifest for provider-hosted weights)." }
       }
+    },
+    "parent_experiment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+$",
+      "description": "Optional: experiment_id of the parent experiment this run initialized from (e.g. a GEPA prompt or RL checkpoint), enabling full multi-stage lineage trees."
+    },
+    "cumulative_cost_usd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Optional: total USD spent across this experiment and all ancestor experiments in its lineage (distinct from single-stage cost_estimate)."
     },
     "baseline_run_id": {
       "type": "string",
