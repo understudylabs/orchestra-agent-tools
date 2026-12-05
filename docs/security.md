@@ -112,7 +112,7 @@ We evaluated
 as a possible source, but did not vendor or derive from it. Its
 [canonical license](https://github.com/Dicklesworthstone/destructive_command_guard/blob/main/LICENSE)
 adds a restricted-party rider that is incompatible with this repository's
-normal MIT reuse expectations. The Understudy classifier is independently
+normal MIT reuse expectations. The Orchestra classifier is independently
 implemented and intentionally much smaller.
 
 ## Public Claims

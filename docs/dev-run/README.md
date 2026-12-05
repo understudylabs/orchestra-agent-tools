@@ -7,7 +7,7 @@ the plan you are assigned.
 
 ## Thesis (why this run exists)
 
-Understudy is a flywheel: real usage → captures → evals with provenance →
+Orchestra is a flywheel: real usage → captures → evals with provenance →
 Fusion routing (certified local `-understudy` models ↔ paid gateway) →
 verified savings → training data → better local models. The **CLI** is the
 control plane and evidence state machine; the **desktop app**

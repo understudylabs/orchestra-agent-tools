@@ -2,7 +2,7 @@
 
 ## Admitting desktop app exports as pre-ramp evidence
 
-The Understudy desktop app writes benchmark comparison packets
+The Orchestra desktop app writes benchmark comparison packets
 (`understudy.fusion_benchmark_comparison.v1`) under `~/.understudy/exports/`
 (default `fusion-benchmark/comparison-<timestamp>.json`). List that directory
 and pick by the packet's `created_at`. A packet is admissible for pre-ramp

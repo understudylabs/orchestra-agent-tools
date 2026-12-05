@@ -6,11 +6,11 @@
 
 ## Vision
 
-Understudy becomes the layer of abstraction *above* Moraine (which is itself the
+Orchestra becomes the layer of abstraction *above* Moraine (which is itself the
 layer above ClickHouse). Moraine is used for exactly one thing: its high-quality,
 lossless, multi-harness trace capture. Everything above that — exploration,
 documentation of your work history, task discovery, personalized benchmarks,
-model recommendations, and eventually routing — is Understudy.
+model recommendations, and eventually routing — is Orchestra.
 
 The story: *we analyze the work you actually do, capture it as traces, cluster it
 into the tasks you repeat, turn those tasks into verifiers environments, benchmark
@@ -18,8 +18,8 @@ open-weight models against them, and recommend (then route to) the models you ca
 own — replacing the frontier with self-improving local models.*
 
 ```
-ClickHouse  ←  Moraine (capture, ingest, MCP)  ←  Understudy (explore, cluster,
-benchmark, recommend, route)  ←  Rust desktop app (WebGL viewer) + Understudy MCP
+ClickHouse  ←  Moraine (capture, ingest, MCP)  ←  Orchestra (explore, cluster,
+benchmark, recommend, route)  ←  Rust desktop app (WebGL viewer) + Orchestra MCP
 (what your coding agent calls)
 ```
 
@@ -44,7 +44,7 @@ benchmark, recommend, route)  ←  Rust desktop app (WebGL viewer) + Understudy 
   4. **Benchmark/leaderboard overlay** — clusters colored by which open-weight
      model wins them; the recommendation surface itself.
 - **Moraine coupling:** keep Moraine's installer/capture/processing as-is; vendor
-  its MCP server (Apache-2.0 — retain notices, state changes); Understudy's layer
+  its MCP server (Apache-2.0 — retain notices, state changes); Orchestra's layer
   may *also* query ClickHouse (`:8123`, db `moraine`) directly for search,
   clustering, and analytics that Moraine's four tools can't express.
 - **Local model:** Gemma e2b QAT default rung for trace summarization/labeling +
@@ -54,7 +54,7 @@ benchmark, recommend, route)  ←  Rust desktop app (WebGL viewer) + Understudy 
   desktop app (webview) once a direction wins. No Rust compile loop during design.
 - **Prototype home:** `apps/moraine-viewer/` in this repo.
 - **Data for mocks:** real local Moraine data, strictly read-only.
-- **Styling:** Understudy design language v2.0; shadcn components.
+- **Styling:** Orchestra design language v2.0; shadcn components.
 
 ## What Moraine gives us today (v0.7.1)
 
@@ -76,7 +76,7 @@ Each job builds the trust the next one spends:
    the emotional hook. Served by `/timeline` (lanes, colors, density = your
    week). Missing: cost/token aggregates annotated in the field.
 2. **Retrieval — "find that moment."** Highest-frequency deliberate job, shared
-   with the coding agent via the future Understudy MCP. Served today by
+   with the coding agent via the future Orchestra MCP. Served today by
    search → dim → fly-to → trace preview → anatomy. Keyword-only until Stage 2
    fills summaries/labels. **The wedge job: daily utility before any model
    recommendation exists.**
@@ -84,7 +84,7 @@ Each job builds the trust the next one spends:
    knows about themselves. IS Stage 2 (scanner + embeddings + clusters); shows
    up as a color-by-task-cluster mode on the timeline.
 4. **Economics — "what's it costing, what could do it cheaper?"** The reason
-   Understudy exists. Treemap leaderboard is the surface; becomes real via
+   Orchestra exists. Treemap leaderboard is the surface; becomes real via
    personal benchmarks (Stages 4–5). Only credible per task → depends on job 3.
 5. **Action — "make the switch, safely."** Routing + ramp-and-verify in the
    desktop app/gateway (Stage 6). The viewer holds the receipt: "this cluster
@@ -110,12 +110,12 @@ catalog everything downstream stands on.
   91% identified as CodexBar /usage probe plumbing (quarantined); 519 real
   interactive sessions in 11 clusters; MiniLM embeddings + centroid assignment;
   commit-aware digests; task catalog at /tasks with per-cluster exemplars.
-- Stage 3 (Understudy MCP) — not started; viewer APIs are the de-facto layer.
+- Stage 3 (Orchestra MCP) — not started; viewer APIs are the de-facto layer.
 - Stage 4 — in progress: benchmark draft builder (cluster → task instances with
   contamination-safe hash splits, benchmark.v1-draft shape, review UI).
 
 ### Stage 1 — WebGL viewer MVP (Next.js prototype)
-- `apps/moraine-viewer`: Next.js + shadcn + Understudy design-language styling; WebGL via
+- `apps/moraine-viewer`: Next.js + shadcn + Orchestra design-language styling; WebGL via
   react-three-fiber (or regl/deck.gl where instanced 2D wins).
 - Thin read-only API routes → local ClickHouse.
 - Four mock directions on real data, one route each; pick a winner with Luis.
@@ -123,14 +123,14 @@ catalog everything downstream stands on.
 
 ### Stage 2 — Understanding layer (embeddings + local model)
 - Embedding pipeline over sessions/turns (small local embedding model);
-  store vectors locally (Understudy-owned store — do not write into Moraine's DB).
+  store vectors locally (Orchestra-owned store — do not write into Moraine's DB).
 - Gemma QAT scanner: per-trace summaries, labels, task-type hypotheses.
 - Clustering → **task catalog**: the recurring tasks *you* do, with examples,
   frequency, cost, models used. "Document a local history for you."
 
-### Stage 3 — Understudy MCP (the abstraction layer)
-- Vendor Moraine's MCP server; wrap/extend as the **Understudy MCP**: coding
-  agents call Understudy the way they call Moraine today, plus semantic search,
+### Stage 3 — Orchestra MCP (the abstraction layer)
+- Vendor Moraine's MCP server; wrap/extend as the **Orchestra MCP**: coding
+  agents call Orchestra the way they call Moraine today, plus semantic search,
   task catalog, and (later) benchmark/recommendation queries.
 - One layer of abstraction above Moraine; Moraine's tools remain the capture
   substrate.
@@ -154,6 +154,6 @@ catalog everything downstream stands on.
 ## Open questions
 - Vector store choice for Stage 2 (sqlite-vec vs LanceDB vs ClickHouse-side —
   but never writing to Moraine's schema).
-- How the Understudy MCP composes with the existing Orchestra gateway/MCP story.
+- How the Orchestra MCP composes with the existing Orchestra gateway/MCP story.
 - Schema-drift strategy: pin queries to Moraine versions we've tested; vendored
   MCP tracks upstream tags.

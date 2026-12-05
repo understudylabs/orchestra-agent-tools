@@ -1,6 +1,6 @@
 # Prime-native benchmarks
 
-Prime-native scorecards are the incumbent Understudy benchmark-detail surface
+Prime-native scorecards are the incumbent Orchestra benchmark-detail surface
 for multi-turn agent workloads. They retain the complete Prime Verifiers trace
 instead of projecting it into a generic message DAG before review.
 

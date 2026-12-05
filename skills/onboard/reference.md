@@ -69,7 +69,7 @@ agent reads when the user asks, "is my specialist model active?" or "talk to my
 Orchestra." It captures live local runtime facts that do not belong in the
 profile. Never put secrets, prompts, outputs, or customer data in it.
 
-**Ownership: the Understudy desktop app (deprecated, see
+**Ownership: the Orchestra desktop app (deprecated, see
 `docs/desktop-deprecation.md`) is the canonical writer of this card while it
 is installed.** While the app runs, it maintains the card programmatically: it writes
 the `app` block when its local API server starts, refreshes the warm-model

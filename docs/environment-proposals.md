@@ -26,16 +26,16 @@ The registered `gsm8k_chat_sft_v1` and
 contract. They use stateless deterministic evaluators, so reset means returning
 the same empty evaluator state for the frozen seed.
 
-## Understudy environment-architect lane
+## Orchestra environment-architect lane
 
 For any supported tabular or record-oriented dataset, Desktop asks the strongest
 active model to draft an environment proposal through the same canonical
-Understudy runtime used by chat and evals. The request receives the bounded
+Orchestra runtime used by chat and evals. The request receives the bounded
 schema, representative examples, target candidates, distributions, and cleanup
 evidence needed to infer the task. The model may select managed cloud unless the
 user selects Local or names a hard constraint.
 
-Understudy output is stored inside a portable proposal with
+Orchestra output is stored inside a portable proposal with
 `status: "needs_verifier"`. The deterministic gates intentionally remain false
 until a human or coding agent authors the real adapter/parser/environment,
 scripted oracle, sentinel fixtures, deterministic reset probe, and reward

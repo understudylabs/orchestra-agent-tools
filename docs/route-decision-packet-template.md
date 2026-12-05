@@ -1,7 +1,7 @@
 # Route Decision Packet Template
 
 Use this template after a Workload Card exists and before recommending a local,
-existing-key, hosted open-weight, frontier, or Understudy route.
+existing-key, hosted open-weight, frontier, or Orchestra route.
 
 ```json
 {
