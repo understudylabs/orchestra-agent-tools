@@ -102,7 +102,23 @@ describe("understudy.experiment.v1 schema + codec", () => {
     assert.ok(validateExperiment({ ...base, training: { ...base.training, approvals: [{ gate: "x" }] } }).some((e) => e.includes("approvals")));
     assert.ok(validateExperiment({ ...base, produced_artifact: { kind: "checkpoint" } }).some((e) => e.includes("produced_artifact")));
     assert.ok(validateExperiment({ ...base, data_selection: { source: "s" } }).some((e) => e.includes("selection_hash")));
+    assert.ok(validateExperiment({ ...base, parent_experiment_id: "bad id!" }).some((e) => e.includes("parent_experiment_id")));
+    assert.ok(validateExperiment({ ...base, cumulative_cost_usd: -1 }).some((e) => e.includes("cumulative_cost_usd")));
     assert.throws(() => makeExperiment({ ...und289(), hypothesis: "" }), /invalid experiment/);
+  });
+
+  it("supports graft method and multi-stage lineage fields (parent_experiment_id, cumulative_cost_usd)", () => {
+    const grafted = makeExperiment({
+      ...und289(),
+      experiment_id: "graft-1p7b-fisher01",
+      parent_experiment_id: "und-289-sft",
+      cumulative_cost_usd: 16.6,
+      training: { ...und289().training, method: "graft" },
+    });
+    assert.equal(grafted.training.method, "graft");
+    assert.equal(grafted.parent_experiment_id, "und-289-sft");
+    assert.equal(grafted.cumulative_cost_usd, 16.6);
+    assert.deepEqual(validateExperiment(grafted), []);
   });
 
   it("append is append-only and the newest line per experiment_id wins", () => {
