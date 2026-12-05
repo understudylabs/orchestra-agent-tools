@@ -1,8 +1,8 @@
 # Telemetry
 
-Understudy Agent Tools emits a small authenticated CLI telemetry stream after a
+Orchestra Agent Tools emits a small authenticated CLI telemetry stream after a
 developer signs in. The goal is to understand whether a developer or coding
-agent reaches useful Understudy inference.
+agent reaches useful Orchestra inference.
 
 No telemetry is sent before credentials exist. Local-only capture, scan, doctor,
 skills and optimizer dry-run commands do not require auth and do not
@@ -20,7 +20,7 @@ notice on success, and `orchestra status` shows a `telemetry` line (and a
 
 ## Destination
 
-Events are sent to the configured Understudy gateway:
+Events are sent to the configured Orchestra gateway:
 
 ```text
 POST /v1/agent/events

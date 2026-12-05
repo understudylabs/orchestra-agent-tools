@@ -98,7 +98,7 @@ and build an opportunity ledger before any code edits or provider calls.
    goal, constraints, and the three meet-them-where-they-are dials — vocabulary,
    coaching depth, opinion strength. Append, don't overwrite, the `history` of
    workloads and decisions. For `~/.understudy/agent-card.json`, check whether
-   the Understudy desktop app is running first (read the card's `app.running` /
+   the Orchestra desktop app is running first (read the card's `app.running` /
    `app.pid`, or hit `app.base_url`): the app is the canonical local daemon and
    maintains the card itself — server endpoint, warm models, shutdown state.
    Only refresh the card yourself as a **fallback when the app isn't installed

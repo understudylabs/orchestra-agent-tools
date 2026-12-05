@@ -1,6 +1,6 @@
 # OSS Release Boundary
 
-Use this checklist when moving work from private Understudy repos into this
+Use this checklist when moving work from private Orchestra repos into this
 public repository.
 
 ## Public By Default
@@ -61,7 +61,7 @@ register/login -> credits/project -> gateway routing
 Do not port private optimizer, evaluator, or workload-compiler implementations
 into this repo. Public commands may prompt for the upstream `gepa` package when
 the developer explicitly requests optimization, but they should keep the
-Understudy-specific work in public adapters, metric feedback, local artifact
+Orchestra-specific work in public adapters, metric feedback, local artifact
 gates, and report writers. See
 [`optimize-workload-contract.md`](optimize-workload-contract.md).
 

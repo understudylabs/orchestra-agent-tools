@@ -1,7 +1,7 @@
 # Open-Model Spotlight: Gemma 4 & Nemotron 3
 
 Two American, open-weight, well-documented model families that pair cleanly with
-Understudy's **remote ↔ local** pattern. This doc is the reusable reference for
+Orchestra's **remote ↔ local** pattern. This doc is the reusable reference for
 [`skills/use-understudy-gateway`](../skills/use-understudy-gateway/SKILL.md)
 (remote inference + routing) and
 [`skills/run-local-model-lab`](../skills/run-local-model-lab/SKILL.md) (local
@@ -13,12 +13,12 @@ prices below are indicative (~June 2026, third-party hosts) and move.
 ## The remote ↔ local pattern (the reusable part)
 
 Iterate cheaply and privately on a **small local** model, then graduate to a
-**larger remote** model in the Understudy catalog when you need the quality —
+**larger remote** model in the Orchestra catalog when you need the quality —
 ideally within the **same family**, so prompts and behavior transfer:
 
 ```
 local (small, $0 inference, private, ZDR/SOC2-safe)
-        →  remote (larger, via Understudy: `orchestra models` / `workloads` route)
+        →  remote (larger, via Orchestra: `orchestra models` / `workloads` route)
 same family ⇒ optimized prompts carry over with minimal rework
 ```
 
@@ -44,7 +44,7 @@ Benchmarks (instruct): 31B — MMLU-Pro 85, GPQA 84, LiveCodeBench 80; 26B —
 83/82/77; 12B — 77/79/72. Cloud (31B, indicative /1M): ~$0.12 in / $0.37 out
 (third-party hosts; free tiers exist).
 
-**Via Understudy** — remote: `gemma-4-31b-it`. Local (`run-local-model-lab`):
+**Via Orchestra** — remote: `gemma-4-31b-it`. Local (`run-local-model-lab`):
 E2B / E4B / 12B / 26B-MoE / 31B — **$0 inference**.
 
 **DiffusionGemma** (launched **2026-06-10**, Apache 2.0): the 26B-A4B MoE
@@ -84,7 +84,7 @@ and picks wrong tools. Same harness: Gemma 4 26B-A4B 8/10, Qwen3.6-35B-A3B
 (RLM-style REPL with tools as functions) than through native tool-call
 schemas — pair it with `recursive-language-model`, not raw tool use.
 
-**Via Understudy** — remote: `nemotron-3-nano`, `nemotron-3-super`,
+**Via Orchestra** — remote: `nemotron-3-nano`, `nemotron-3-super`,
 `nemotron-3-ultra`. Local (`run-local-model-lab`): Nano **4B** (smallest, dense —
 laptop/edge) or Nano **30B-A3B** (MoE, ~4B speed; Nano-Omni adds multimodal).
 Super 120B fits a high-memory workstation (64–128 GB Apple Silicon); Ultra is
@@ -92,7 +92,7 @@ remote-only.
 
 ## Remote ↔ local at a glance
 
-| Family | Remote (Understudy catalog) | Local (run-local-model-lab) |
+| Family | Remote (Orchestra catalog) | Local (run-local-model-lab) |
 |---|---|---|
 | Gemma 4 | `gemma-4-31b-it` | E2B / E4B / 12B / 26B-MoE / 31B |
 | Nemotron 3 | `nemotron-3-nano`, `nemotron-3-super`, `nemotron-3-ultra` | Nano 4B / 30B-A3B (Super 120B on big-RAM) |

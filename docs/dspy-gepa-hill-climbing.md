@@ -108,7 +108,7 @@ Spend controls, independent of the search:
 | Prices | `--input-usd-per-million`, `--output-usd-per-million` | The global fallback basis |
 | Per-model prices | `--model-price MODEL=IN,OUT` (repeatable) | Beats gateway prices and the global basis |
 | Reflection prices | `--reflection-input-usd-per-million`, `--reflection-output-usd-per-million` | For a pricier reflector |
-| Gateway prices | `--prices-from-gateway auto\|off\|require` | Reads `pricing` from the Understudy gateway's `/v1/models` for gateway-routed roles only: the role's route is `understudy-gateway` and its bound base URL is `UNDERSTUDY_GATEWAY_URL`'s (a bridge route claiming the id with another base URL keeps flag prices). It publishes none today, so `auto` falls back to flags |
+| Gateway prices | `--prices-from-gateway auto\|off\|require` | Reads `pricing` from the Orchestra gateway's `/v1/models` for gateway-routed roles only: the role's route is `understudy-gateway` and its bound base URL is `UNDERSTUDY_GATEWAY_URL`'s (a bridge route claiming the id with another base URL keeps flag prices). It publishes none today, so `auto` falls back to flags |
 | No cap | `--no-spend-ledger` | Records usage but blocks nothing; rejects `--budget-usd`; refused for program bridges |
 
 Price resolution per call: reflection flags, then `--model-price`, then gateway
