@@ -49,6 +49,33 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional sha256 of the frozen train/dev/holdout split artifact the selection honors."
+        },
+        "strategy": {
+          "type": "string",
+          "enum": ["single", "weighted", "best_of_n"],
+          "description": "Optional multi-bank recipe strategy (single bank, weighted blend, or best-of-N shortest win per task)."
+        },
+        "on_policy_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Optional fraction (0..1) of examples generated on-policy by the target student model."
+        },
+        "off_policy_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Optional fraction (0..1) of examples sourced off-policy from teacher models."
+        },
+        "examples": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Optional count of materialized training examples/turns."
+        },
+        "unique_words": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Optional count of unique training tasks/words covered."
         }
       }
     },
@@ -65,6 +92,44 @@
           "type": "string",
           "minLength": 1,
           "description": "The model trained or prompted (provider id or local model id)."
+        },
+        "parent_weights": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional starting weights identifier ('base-model' for unmodified weights, or a prior checkpoint run_id)."
+        },
+        "prior_changes": {
+          "type": "string",
+          "description": "Optional human-readable summary of prior weight and harness modifications before this run."
+        },
+        "harness_pairing": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional harness / prompt checkpoint paired with the model during training and evaluation.",
+          "properties": {
+            "kind": { "type": "string", "enum": ["default", "gepa", "custom"] },
+            "label": { "type": "string", "minLength": 1 },
+            "gepa_run_id": { "type": "string" },
+            "prompt_sha256": { "type": "string" },
+            "reasoning_effort": { "type": "string" }
+          }
+        },
+        "recipe_name": {
+          "type": "string",
+          "description": "Optional human-readable recipe label (e.g. 'Surprisal-Weighted SFT', 'SFT-RS', 'Pedagogical RL (OPSD)')."
+        },
+        "ab_group": {
+          "type": "string",
+          "description": "Optional shared identifier linking paired A/B comparison runs."
+        },
+        "surprisal_gate": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional SurprisalGate NLL band (nats/token) used for surprisal-weighted SFT.",
+          "properties": {
+            "full_weight_from": { "type": "number", "minimum": 0 },
+            "full_weight_until": { "type": "number", "minimum": 0 }
+          }
         },
         "config": {
           "type": "object",

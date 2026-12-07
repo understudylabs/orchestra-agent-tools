@@ -88,6 +88,49 @@ describe("understudy.experiment.v1 schema + codec", () => {
     assert.deepEqual(validateExperiment(exp), []);
   });
 
+  it("accepts orchestra-train harness_pairing, surprisal_gate, ab_group, and on-policy mix metadata", () => {
+    const exp = makeExperiment({
+      experiment_id: "river-pedagogical-sft-smoke-20261206",
+      hypothesis: "Compare 100% on-policy vs terse off-policy blend under Surprisal-Weighted SFT",
+      status: "training",
+      baseline_run_id: "eval-inkling-2-mini-base-300w",
+      data_selection: {
+        selection_hash: "a1b2c3d4e5f6",
+        source: "/api/train/datasets/mix",
+        splits_sha256: "998877665544",
+        strategy: "best_of_n",
+        on_policy_share: 0.4,
+        off_policy_share: 0.6,
+        examples: 1850,
+        unique_words: 680,
+      },
+      training: {
+        method: "sft",
+        base_model: "inkling-2-mini",
+        parent_weights: "base-model",
+        prior_changes: "Unmodified inkling-2-mini base weights · GEPA eb9f9c02",
+        harness_pairing: {
+          kind: "gepa",
+          label: "inkling-2-mini · GEPA (eb9f9c02 · 75%)",
+          gepa_run_id: "gepa-inkling-2-mini-eb9f9c02",
+          prompt_sha256: "deadbeef1234",
+          reasoning_effort: "low",
+        },
+        recipe_name: "Surprisal-Weighted SFT",
+        ab_group: "ab-demo1",
+        surprisal_gate: { full_weight_from: 0.5, full_weight_until: 4.0 },
+        provider: "tinker",
+        config: { steps: 20, lr: "1.0e-5" },
+        cost_estimate: 1.42,
+        approvals: [{ gate: "provider_training_spend", approved_by: "train-ui", at: "2026-12-06T19:30:00Z" }],
+      },
+    });
+    assert.deepEqual(validateExperiment(exp), []);
+    assert.equal(exp.training.harness_pairing?.gepa_run_id, "gepa-inkling-2-mini-eb9f9c02");
+    assert.equal(exp.training.surprisal_gate?.full_weight_until, 4.0);
+    assert.equal(exp.data_selection.on_policy_share, 0.4);
+  });
+
   it("generates an experiment_id when omitted", () => {
     const { experiment_id, ...rest } = und289();
     const exp = makeExperiment(rest);
