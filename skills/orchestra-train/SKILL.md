@@ -1,6 +1,11 @@
 ---
 name: orchestra-train
 description: Operate the hosted Orchestra Train workbench (evals, GEPA, weights training, audit logs) from the CLI or MCP server with user-scoped WorkOS PKCE attribution.
+metadata:
+  understudy:
+    mode: manual
+    safety: approval-required
+    cli_required: true
 ---
 
 # Orchestra Train CLI & MCP

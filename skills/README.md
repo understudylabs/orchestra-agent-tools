@@ -100,6 +100,10 @@ group it belongs to.
   [`references/profile-captures.md`](ingest-traces/references/profile-captures.md)
   profiles a whole capture directory into a cost + call-type taxonomy with a
   ranked local-takeover candidate list.
+- [`orchestra-train`](orchestra-train/SKILL.md) operates the hosted Orchestra
+  Train workbench (`orchestra train` CLI and `orchestra train mcp` stdio server)
+  for cloud evaluations, GEPA prompt optimization, weights training launches,
+  and per-user attributed audit logs using user-scoped WorkOS PKCE login.
 - [`capture-evidence`](capture-evidence/SKILL.md) builds an eval from the real
   app before anything changes: attaches the local harness/environment, confirms
   the metric and validator, freezes splits, and reruns the incumbent baseline.
