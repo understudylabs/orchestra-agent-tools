@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 
-export const DEFAULT_TRAIN_BASE_URL = "https://distillationasaservice.com";
+export const DEFAULT_TRAIN_BASE_URL = "https://optimizemyllm.com";
 export const WORKOS_AUTH_BASE = "https://api.workos.com/user_management";
 export const TRAIN_WORKOS_CLIENT_ID = "client_01M98W67A1HYQXA9CZAF26BPP6";
 export const TRAIN_WORKOS_ORG_ID = "org_01M2H94ER7S0TR6PC8A9QQZMKA";
@@ -45,13 +45,16 @@ export function resolveTrainBaseUrl(override?: string): string {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new TrainAuthError(`Unsupported Train URL protocol: ${parsed.protocol}`);
   }
+  if (parsed.origin !== DEFAULT_TRAIN_BASE_URL && !isLocalTrainBaseUrl(parsed.origin)) {
+    throw new TrainAuthError("Use the production Train origin or a local development server.");
+  }
   return parsed.origin;
 }
 
 export function isLocalTrainBaseUrl(baseUrl: string): boolean {
   try {
     const u = new URL(baseUrl);
-    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "::1";
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
   } catch {
     return false;
   }
@@ -140,6 +143,9 @@ function openBrowser(url: string): boolean {
 }
 
 export async function loginTrain(config: TrainAuthConfig = {}): Promise<{ whoami: unknown; credentialsPath: string }> {
+  if (resolveTrainBaseUrl(config.baseUrl) !== DEFAULT_TRAIN_BASE_URL) {
+    throw new TrainAuthError("Local development uses TRAIN_DEV_AUTH and requires no Train login.");
+  }
   const storePath = config.credentialsPath ?? defaultCredentialsPath();
   const clientId = config.clientId ?? process.env.ORCHESTRA_TRAIN_CLIENT_ID ?? TRAIN_WORKOS_CLIENT_ID;
   const orgId = config.orgId ?? process.env.ORCHESTRA_TRAIN_ORG_ID ?? TRAIN_WORKOS_ORG_ID;
@@ -231,7 +237,7 @@ export async function trainRequestJson<T = unknown>(
   const orgId = config.orgId ?? process.env.ORCHESTRA_TRAIN_ORG_ID ?? TRAIN_WORKOS_ORG_ID;
   const allowNoAuth = isLocalTrainBaseUrl(baseUrl);
 
-  let creds = loadTrainCredentials(storePath);
+  let creds = allowNoAuth ? null : loadTrainCredentials(storePath);
   if (!creds && !allowNoAuth) {
     throw new TrainAuthError("Not signed in to Orchestra Train. Run `orchestra train login` first.", 401);
   }

@@ -21,7 +21,7 @@ export function registerTrainCommand(program: Command): void {
   train
     .command("login")
     .description("Sign in to Orchestra Train via browser PKCE flow (shares ~/.config/orchestra-train/credentials.json)")
-    .option("--base-url <url>", "Override Orchestra Train URL (default https://distillationasaservice.com)")
+    .option("--base-url <url>", "Override Orchestra Train URL (default https://optimizemyllm.com)")
     .action(async (opts: { baseUrl?: string; json?: boolean }) => {
       try {
         const result = await loginTrain({ baseUrl: opts.baseUrl });

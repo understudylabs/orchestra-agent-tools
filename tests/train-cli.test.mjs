@@ -41,7 +41,7 @@ test("trainRequestJson refuses redirects so bearer tokens never leak", async () 
           "/api/train/whoami",
           { method: "GET" },
           {
-            baseUrl: "https://distillationasaservice.com",
+            baseUrl: "https://optimizemyllm.com",
             credentialsPath: storePath,
             fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://other.example" } }),
           },
@@ -76,7 +76,7 @@ test("trainRequestJson refreshes once on HTTP 401 and persists new tokens", asyn
       "/api/train/whoami",
       { method: "GET" },
       {
-        baseUrl: "https://distillationasaservice.com",
+        baseUrl: "https://optimizemyllm.com",
         credentialsPath: storePath,
         fetchImpl: mockFetch,
       },
@@ -95,7 +95,7 @@ test("trainRequestJson refreshes once on HTTP 401 and persists new tokens", asyn
 
 test("isLocalTrainBaseUrl permits unauthenticated localhost dev calls", async () => {
   assert.equal(isLocalTrainBaseUrl("http://localhost:3111"), true);
-  assert.equal(isLocalTrainBaseUrl("https://distillationasaservice.com"), false);
+  assert.equal(isLocalTrainBaseUrl("https://optimizemyllm.com"), false);
   const res = await trainRequestJson(
     "/api/train/whoami",
     { method: "GET" },
@@ -111,6 +111,7 @@ test("isLocalTrainBaseUrl permits unauthenticated localhost dev calls", async ()
 test("TRAIN_MCP_TOOLS exposes core Orchestra Train practitioner tools", () => {
   const names = new Set(TRAIN_MCP_TOOLS.map((t) => t.name));
   for (const required of [
+    "train_projects", "train_check", "train_open_run", "train_onboarding",
     "train_whoami",
     "train_list_projects",
     "train_list_runs",
@@ -121,5 +122,30 @@ test("TRAIN_MCP_TOOLS exposes core Orchestra Train practitioner tools", () => {
     "train_stop_run",
   ]) {
     assert.ok(names.has(required), `Missing MCP tool ${required}`);
+  }
+});
+
+test("production credentials stay on the production origin", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "train-origin-"));
+  const credentialsPath = join(dir, "credentials.json");
+  try {
+    saveTrainCredentials({access_token: "production", refresh_token: "refresh"}, credentialsPath);
+    for (const baseUrl of ["https://other.example", "http://optimizemyllm.com", "https://optimizemyllm.com:444"]) {
+      await assert.rejects(trainRequestJson("/api/train/whoami", {}, {
+        baseUrl, credentialsPath, fetchImpl: () => assert.fail("unexpected fetch"),
+      }), /production Train origin/);
+    }
+    let calls = 0;
+    await assert.rejects(trainRequestJson("/api/train/whoami", {}, {
+      baseUrl: "http://localhost:3111", credentialsPath,
+      fetchImpl: async (_url, init) => {
+        calls++;
+        assert.equal(init.headers.Authorization, undefined);
+        return new Response(null, {status: 401});
+      },
+    }), /401/);
+    assert.equal(calls, 1);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
   }
 });

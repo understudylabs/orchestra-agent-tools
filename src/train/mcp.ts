@@ -5,13 +5,23 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { TrainAuthConfig } from "./auth.js";
+import { z } from "zod";
+import { trainRequestJson, type TrainAuthConfig } from "./auth.js";
 import { createTrainClient } from "./client.js";
 
 type Obj = Record<string, unknown>;
 const asObj = (v: unknown): Obj => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
 
+const projectInput = z.object({ project: z.string().min(1) });
+const checkInput = projectInput.extend({ connection: z.uuid().optional() });
+const receiptInput = projectInput.extend({ run_id: z.string().min(1) });
+const onboardingInput = checkInput.extend({ run_id: z.string().min(1).optional() });
+
 export const TRAIN_MCP_TOOLS = [
+  { name: "train_projects", description: "List accessible Train projects and their slugs.", inputSchema: {type: "object", properties: {}} },
+  { name: "train_check", description: "Run one zero-cost Wordle verifier. Use train_open_run for its exact run_id.", inputSchema: z.toJSONSchema(checkInput) },
+  { name: "train_open_run", description: "Open the returned private view_url immediately, including its fragment, in the connected browser. Keep it out of chat.", inputSchema: z.toJSONSchema(receiptInput) },
+  { name: "train_onboarding", description: "Read onboarding status. Supply the exact run_id and its connection to update that receipt.", inputSchema: z.toJSONSchema(onboardingInput) },
   {
     name: "train_whoami",
     description: "Return the authenticated Orchestra Train user, organization, and actorType (agent).",
@@ -164,6 +174,21 @@ export function createTrainMcpServer(config: TrainAuthConfig = {}): Server {
         case "train_whoami":
           result = await client.whoami();
           break;
+        case "train_check": {
+          const {project, connection} = checkInput.parse(args);
+          const query = new URLSearchParams({project});
+          if (connection) query.set("connection", connection);
+          const check = await trainRequestJson<Record<string, unknown>>(`/api/train/check?${query}`, {method: "POST"}, config);
+          result = {...check, project};
+          break;
+        }
+        case "train_open_run":
+          result = await trainRequestJson("/api/train/open-run", {method: "POST", body: receiptInput.parse(args)}, config);
+          break;
+        case "train_onboarding":
+          result = await trainRequestJson("/api/train/onboarding", {method: "POST", body: onboardingInput.parse(args)}, config);
+          break;
+        case "train_projects":
         case "train_list_projects":
           result = await client.listProjects();
           break;

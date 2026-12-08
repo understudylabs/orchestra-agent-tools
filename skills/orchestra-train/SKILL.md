@@ -62,3 +62,5 @@ Expose all Orchestra Train tools to Claude Code, Codex, Cursor, or any MCP clien
 ```bash
 orchestra train mcp
 ```
+
+For the copied setup prompt, find the project with `train_projects`, then call `train_check` once with the supplied project and connection. Open that exact run with `train_open_run`. Navigate immediately to its full private `view_url` in the connected browser and keep the link out of chat. Call `train_onboarding` with the same project, connection and run ID. Confirm the receipt updates and report the run ID. Stop after the $0 check.
