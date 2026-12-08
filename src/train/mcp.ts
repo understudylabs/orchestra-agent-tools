@@ -1,0 +1,274 @@
+// `orchestra train mcp` — stdio MCP server wrapping Orchestra Train's /api/train/* endpoints
+// using the user-scoped WorkOS PKCE credential stored by `orchestra train login` (or train-auth.py).
+// All stdout is MCP JSON-RPC; diagnostics go to stderr only.
+
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { trainRequestJson, type TrainAuthConfig } from "./auth.js";
+import { createTrainClient } from "./client.js";
+
+type Obj = Record<string, unknown>;
+const asObj = (v: unknown): Obj => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
+
+const projectInput = z.object({ project: z.string().min(1) });
+const checkInput = projectInput.extend({ connection: z.uuid().optional() });
+const receiptInput = projectInput.extend({ run_id: z.string().min(1) });
+const onboardingInput = checkInput.extend({ run_id: z.string().min(1).optional() });
+
+export const TRAIN_MCP_TOOLS = [
+  { name: "train_projects", description: "List accessible Train projects and their slugs.", inputSchema: {type: "object", properties: {}} },
+  { name: "train_check", description: "Run one zero-cost Wordle verifier. Use train_open_run for its exact run_id.", inputSchema: z.toJSONSchema(checkInput) },
+  { name: "train_open_run", description: "Open the returned private view_url immediately, including its fragment, in the connected browser. Keep it out of chat.", inputSchema: z.toJSONSchema(receiptInput) },
+  { name: "train_onboarding", description: "Read onboarding status. Supply the exact run_id and its connection to update that receipt.", inputSchema: z.toJSONSchema(onboardingInput) },
+  {
+    name: "train_whoami",
+    description: "Return the authenticated Orchestra Train user, organization, and actorType (agent).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "train_list_projects",
+    description: "List all shared Orchestra Train projects in the organization.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "train_create_project",
+    description: "Create a new Orchestra Train project attributed to the signed-in user.",
+    inputSchema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string", description: "Display name for the project (e.g. 'Team Demo')." },
+        template: { type: "string", enum: ["wordle-fresh", "blank"], description: "Starting template." },
+      },
+    },
+  },
+  {
+    name: "train_list_runs",
+    description: "List recorded and active evaluation/training runs for a project, including who launched each run and how.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Project slug (defaults to wordle-solver)." },
+        running_only: { type: "boolean", description: "Return only currently running jobs." },
+      },
+    },
+  },
+  {
+    name: "train_list_launches",
+    description: "List recent training/eval/GEPA launches with status, actor_name, and how.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Project slug." },
+      },
+    },
+  },
+  {
+    name: "train_audit_log",
+    description: "Read the Orchestra Train audit log showing who ran what and how (Web vs CLI, approvals, stops).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Optional project slug filter; omit for all projects." },
+        limit: { type: "number", description: "Max events to return (default 50)." },
+      },
+    },
+  },
+  {
+    name: "train_launch_eval",
+    description: "Launch a cloud evaluation run on Orchestra Train.",
+    inputSchema: {
+      type: "object",
+      required: ["model"],
+      properties: {
+        model: { type: "string", description: "Model ID (e.g. gemini-4-neon, inkling-2-small)." },
+        project: { type: "string", description: "Project slug." },
+        wordCount: { type: "number", description: "Number of words to evaluate (1-300, default 10)." },
+        split: { type: "string", enum: ["unseen", "train"], description: "Evaluation split (default unseen)." },
+        reasoningEffort: { type: "string", enum: ["minimal", "low", "medium", "high"] },
+        maxTokens: { type: "number" },
+        label: { type: "string" },
+        systemPrompt: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "train_launch_gepa",
+    description: "Launch a cloud-native GEPA prompt optimization run on Modal.",
+    inputSchema: {
+      type: "object",
+      required: ["model"],
+      properties: {
+        model: { type: "string", description: "Student model ID." },
+        project: { type: "string", description: "Project slug." },
+        generations: { type: "number" },
+        populationSize: { type: "number" },
+        reasoningEffort: { type: "string", enum: ["minimal", "low", "medium", "high"] },
+        label: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "train_launch_training",
+    description: "Dispatch a weights training launch (SFT/ORPO/GRPO) via POST /api/train/launches with server-side spend guards and actor attribution.",
+    inputSchema: {
+      type: "object",
+      required: ["payload"],
+      properties: {
+        payload: { type: "object", description: "Launch request JSON body for /api/train/launches." },
+      },
+    },
+  },
+  {
+    name: "train_stop_run",
+    description: "Stop an active run (and cancel its Modal function call if running) with audit attribution.",
+    inputSchema: {
+      type: "object",
+      required: ["run_id"],
+      properties: {
+        run_id: { type: "string", description: "Run ID to stop." },
+      },
+    },
+  },
+  {
+    name: "train_list_datasets",
+    description: "List available SFT/ORPO/RL training datasets for a project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "train_promote_knowledge",
+    description: "Promote a sanitized lab note to understudy-knowledge via /api/train/knowledge.",
+    inputSchema: {
+      type: "object",
+      required: ["payload"],
+      properties: {
+        payload: { type: "object", description: "Knowledge promotion payload." },
+      },
+    },
+  },
+] as const;
+
+export function createTrainMcpServer(config: TrainAuthConfig = {}): Server {
+  const client = createTrainClient(config);
+  const server = new Server(
+    { name: "orchestra-train", version: "1.0.0" },
+    { capabilities: { tools: {} } },
+  );
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [...TRAIN_MCP_TOOLS],
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    const args = asObj(req.params.arguments);
+    try {
+      let result: unknown;
+      switch (req.params.name) {
+        case "train_whoami":
+          result = await client.whoami();
+          break;
+        case "train_check": {
+          const {project, connection} = checkInput.parse(args);
+          const query = new URLSearchParams({project});
+          if (connection) query.set("connection", connection);
+          const check = await trainRequestJson<Record<string, unknown>>(`/api/train/check?${query}`, {method: "POST"}, config);
+          result = {...check, project};
+          break;
+        }
+        case "train_open_run":
+          result = await trainRequestJson("/api/train/open-run", {method: "POST", body: receiptInput.parse(args)}, config);
+          break;
+        case "train_onboarding":
+          result = await trainRequestJson("/api/train/onboarding", {method: "POST", body: onboardingInput.parse(args)}, config);
+          break;
+        case "train_projects":
+        case "train_list_projects":
+          result = await client.listProjects();
+          break;
+        case "train_create_project":
+          result = await client.createProject(
+            String(args.name ?? ""),
+            args.template === "blank" ? "blank" : "wordle-fresh",
+          );
+          break;
+        case "train_list_runs": {
+          const data = await client.listRuns(typeof args.project === "string" ? args.project : undefined);
+          result = args.running_only ? { runs: data.runs.filter((r) => r.state === "running") } : data;
+          break;
+        }
+        case "train_list_launches":
+          result = await client.listLaunches(typeof args.project === "string" ? args.project : undefined);
+          break;
+        case "train_audit_log":
+          result = await client.getAuditLog({
+            project: typeof args.project === "string" ? args.project : undefined,
+            limit: typeof args.limit === "number" ? args.limit : 50,
+          });
+          break;
+        case "train_launch_eval":
+          result = await client.launchEval({
+            model: String(args.model ?? ""),
+            ...(typeof args.project === "string" ? { project: args.project } : {}),
+            ...(typeof args.wordCount === "number" ? { wordCount: args.wordCount } : {}),
+            ...(args.split === "train" || args.split === "unseen" ? { split: args.split } : {}),
+            ...(typeof args.reasoningEffort === "string"
+              ? { reasoningEffort: args.reasoningEffort as "minimal" | "low" | "medium" | "high" }
+              : {}),
+            ...(typeof args.maxTokens === "number" ? { maxTokens: args.maxTokens } : {}),
+            ...(typeof args.label === "string" ? { label: args.label } : {}),
+            ...(typeof args.systemPrompt === "string" ? { systemPrompt: args.systemPrompt } : {}),
+          });
+          break;
+        case "train_launch_gepa":
+          result = await client.launchGepa({
+            model: String(args.model ?? ""),
+            ...(typeof args.project === "string" ? { project: args.project } : {}),
+            ...(typeof args.generations === "number" ? { generations: args.generations } : {}),
+            ...(typeof args.populationSize === "number" ? { populationSize: args.populationSize } : {}),
+            ...(typeof args.reasoningEffort === "string"
+              ? { reasoningEffort: args.reasoningEffort as "minimal" | "low" | "medium" | "high" }
+              : {}),
+            ...(typeof args.label === "string" ? { label: args.label } : {}),
+          });
+          break;
+        case "train_launch_training":
+          result = await client.launchTraining(asObj(args.payload));
+          break;
+        case "train_stop_run":
+          result = await client.stopRun(String(args.run_id ?? ""));
+          break;
+        case "train_list_datasets":
+          result = await client.listDatasets(typeof args.project === "string" ? args.project : undefined);
+          break;
+        case "train_promote_knowledge":
+          result = await client.promoteKnowledge(asObj(args.payload));
+          break;
+        default:
+          throw new Error(`Unknown tool: ${req.params.name}`);
+      }
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+      };
+    }
+  });
+
+  return server;
+}
+
+export async function runTrainMcpServer(config: TrainAuthConfig = {}): Promise<void> {
+  const server = createTrainMcpServer(config);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
