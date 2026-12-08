@@ -153,6 +153,72 @@ export const TRAIN_MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "train_list_environments",
+    description: "List registered Harbor environments and show which environment is attached to a project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Optional project slug." },
+      },
+    },
+  },
+  {
+    name: "train_create_environment",
+    description: "Create a new empty Harbor environment (0 tasks, starter spec.json + optional Dockerfile) and optionally attach it to a project.",
+    inputSchema: {
+      type: "object",
+      required: ["name", "slug"],
+      properties: {
+        name: { type: "string", description: "Display name (e.g. 'SQL Migration Bench')." },
+        slug: { type: "string", description: "Slug (e.g. 'sql-migration-bench')." },
+        description: { type: "string" },
+        verifierType: { type: "string", enum: ["programmatic", "rubric", "hybrid"] },
+        includeStarterDockerfile: { type: "boolean" },
+        attachToProject: { type: "string", description: "Optional project slug to attach to." },
+      },
+    },
+  },
+  {
+    name: "train_list_env_tasks",
+    description: "List all tasks currently in a Harbor environment (with train/test counts and verifier targets).",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string", description: "Environment slug." },
+      },
+    },
+  },
+  {
+    name: "train_add_env_tasks",
+    description: "Add one or more tasks incrementally to a Harbor environment (updates train/test counts and audit log).",
+    inputSchema: {
+      type: "object",
+      required: ["slug", "tasks"],
+      properties: {
+        slug: { type: "string", description: "Environment slug." },
+        tasks: {
+          type: "array",
+          items: { type: "object" },
+          description: "Array of task objects ({ title, prompt, split, difficulty, verifierType, expectedOutput?, testCommand?, rubric?, tags?, source? }).",
+        },
+      },
+    },
+  },
+  {
+    name: "train_analyze_environment",
+    description: "Run the AI Task Analyst & Recommender agent on a Harbor environment to understand the nature of its tasks, diagnose coverage/verifier gaps, and get concrete recommended new tasks.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string", description: "Environment slug." },
+        focus: { type: "string", description: "Optional focus area (e.g. 'multi-step edge cases')." },
+        count: { type: "number", description: "Number of recommended tasks (1-6, default 4)." },
+      },
+    },
+  },
 ] as const;
 
 export function createTrainMcpServer(config: TrainAuthConfig = {}): Server {
@@ -249,6 +315,38 @@ export function createTrainMcpServer(config: TrainAuthConfig = {}): Server {
           break;
         case "train_promote_knowledge":
           result = await client.promoteKnowledge(asObj(args.payload));
+          break;
+        case "train_list_environments":
+          result = await client.listEnvironments(typeof args.project === "string" ? args.project : undefined);
+          break;
+        case "train_create_environment":
+          result = await client.createEnvironment({
+            name: String(args.name ?? ""),
+            slug: String(args.slug ?? ""),
+            ...(typeof args.description === "string" ? { description: args.description } : {}),
+            ...(args.verifierType === "rubric" || args.verifierType === "hybrid" || args.verifierType === "programmatic"
+              ? { verifierType: args.verifierType }
+              : {}),
+            ...(typeof args.includeStarterDockerfile === "boolean"
+              ? { includeStarterDockerfile: args.includeStarterDockerfile }
+              : {}),
+            ...(typeof args.attachToProject === "string" ? { attachToProject: args.attachToProject } : {}),
+          });
+          break;
+        case "train_list_env_tasks":
+          result = await client.listEnvTasks(String(args.slug ?? ""));
+          break;
+        case "train_add_env_tasks":
+          result = await client.addEnvTasks(
+            String(args.slug ?? ""),
+            Array.isArray(args.tasks) ? args.tasks.map(asObj) : [],
+          );
+          break;
+        case "train_analyze_environment":
+          result = await client.analyzeEnvironment(String(args.slug ?? ""), {
+            ...(typeof args.focus === "string" ? { focus: args.focus } : {}),
+            ...(typeof args.count === "number" ? { count: args.count } : {}),
+          });
           break;
         default:
           throw new Error(`Unknown tool: ${req.params.name}`);

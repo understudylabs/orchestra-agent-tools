@@ -266,6 +266,145 @@ export function registerTrainCommand(program: Command): void {
       }
     });
 
+  const envCmd = train.command("env").description("Create empty Harbor environments, add tasks, and run the AI Task Analyst");
+
+  envCmd
+    .command("list", { isDefault: true })
+    .description("List registered Harbor environments")
+    .option("--project <slug>", "Project slug")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(async (opts: { project?: string; baseUrl?: string; json?: boolean }) => {
+      try {
+        const client = createTrainClient({ baseUrl: opts.baseUrl });
+        const data = await client.listEnvironments(opts.project);
+        if (jsonEnabled(program, opts)) {
+          console.log(JSON.stringify(data, null, 2));
+        } else {
+          for (const e of data.environments) {
+            console.log(`${String(e.slug).padEnd(24)} ${String(e.name).padEnd(24)} ${String(e.trainTasksCount ?? 0)} train / ${String(e.testTasksCount ?? 0)} test`);
+          }
+        }
+      } catch (err) {
+        handleErr(err);
+      }
+    });
+
+  envCmd
+    .command("create <name>")
+    .description("Create an empty Harbor environment (0 tasks, starter spec.json)")
+    .option("--slug <slug>", "Explicit slug (defaults to kebab-case of name)")
+    .option("--description <text>", "Domain description")
+    .option("--verifier <type>", "Verifier type: programmatic, hybrid, or rubric", "programmatic")
+    .option("--project <slug>", "Attach to this project")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(
+      async (
+        name: string,
+        opts: { slug?: string; description?: string; verifier: string; project?: string; baseUrl?: string },
+      ) => {
+        try {
+          const slug =
+            opts.slug ??
+            name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-+|-+$/g, "")
+              .slice(0, 48);
+          const client = createTrainClient({ baseUrl: opts.baseUrl });
+          const res = await client.createEnvironment({
+            name,
+            slug,
+            ...(opts.description ? { description: opts.description } : {}),
+            verifierType: opts.verifier === "rubric" || opts.verifier === "hybrid" ? opts.verifier : "programmatic",
+            includeStarterDockerfile: true,
+            ...(opts.project ? { attachToProject: opts.project } : {}),
+          });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          handleErr(err);
+        }
+      },
+    );
+
+  envCmd
+    .command("tasks <slug>")
+    .description("List tasks in a Harbor environment")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(async (slug: string, opts: { baseUrl?: string }) => {
+      try {
+        const client = createTrainClient({ baseUrl: opts.baseUrl });
+        const data = await client.listEnvTasks(slug);
+        console.log(JSON.stringify(data, null, 2));
+      } catch (err) {
+        handleErr(err);
+      }
+    });
+
+  envCmd
+    .command("add-task <slug>")
+    .description("Add a task to a Harbor environment")
+    .requiredOption("--title <title>", "Task title")
+    .requiredOption("--prompt <prompt>", "Task prompt")
+    .option("--split <split>", "Split: train or test", "train")
+    .option("--difficulty <level>", "Difficulty: easy, medium, or hard", "medium")
+    .option("--expected <text>", "Expected output")
+    .option("--test-command <cmd>", "Programmatic verification command")
+    .option("--rubric <text>", "Rubric criteria")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(
+      async (
+        slug: string,
+        opts: {
+          title: string;
+          prompt: string;
+          split: string;
+          difficulty: string;
+          expected?: string;
+          testCommand?: string;
+          rubric?: string;
+          baseUrl?: string;
+        },
+      ) => {
+        try {
+          const client = createTrainClient({ baseUrl: opts.baseUrl });
+          const res = await client.addEnvTasks(slug, [
+            {
+              title: opts.title,
+              prompt: opts.prompt,
+              split: opts.split === "test" ? "test" : "train",
+              difficulty: opts.difficulty === "easy" || opts.difficulty === "hard" ? opts.difficulty : "medium",
+              ...(opts.expected ? { expectedOutput: opts.expected } : {}),
+              ...(opts.testCommand ? { testCommand: opts.testCommand } : {}),
+              ...(opts.rubric ? { rubric: opts.rubric } : {}),
+              source: "manual",
+            },
+          ]);
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          handleErr(err);
+        }
+      },
+    );
+
+  envCmd
+    .command("analyze <slug>")
+    .description("Run the AI Task Analyst & Recommender agent on a Harbor environment")
+    .option("--focus <text>", "Optional focus area")
+    .option("--count <n>", "Number of recommended tasks (1-6)", "4")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(async (slug: string, opts: { focus?: string; count: string; baseUrl?: string }) => {
+      try {
+        const client = createTrainClient({ baseUrl: opts.baseUrl });
+        const res = await client.analyzeEnvironment(slug, {
+          ...(opts.focus ? { focus: opts.focus } : {}),
+          count: Number(opts.count) || 4,
+        });
+        console.log(JSON.stringify(res, null, 2));
+      } catch (err) {
+        handleErr(err);
+      }
+    });
+
   train
     .command("mcp")
     .description("Start the Orchestra Train stdio MCP server for coding agents")

@@ -120,6 +120,11 @@ test("TRAIN_MCP_TOOLS exposes core Orchestra Train practitioner tools", () => {
     "train_launch_gepa",
     "train_launch_training",
     "train_stop_run",
+    "train_list_environments",
+    "train_create_environment",
+    "train_list_env_tasks",
+    "train_add_env_tasks",
+    "train_analyze_environment",
   ]) {
     assert.ok(names.has(required), `Missing MCP tool ${required}`);
   }

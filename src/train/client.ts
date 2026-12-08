@@ -151,6 +151,57 @@ export function createTrainClient(config: TrainAuthConfig = {}) {
     promoteKnowledge: (payload: Record<string, unknown>) =>
       trainRequestJson<Record<string, unknown>>("/api/train/knowledge", { method: "POST", body: payload }, config),
 
+    listEnvironments: (project?: string) => {
+      const qs = project ? `?project=${encodeURIComponent(project)}` : "";
+      return trainRequestJson<{ environments: Array<Record<string, unknown>>; activeEnvironment: string | null }>(
+        `/api/train/environments/registry${qs}`,
+        { method: "GET" },
+        config,
+      );
+    },
+
+    createEnvironment: (input: {
+      name: string;
+      slug: string;
+      description?: string;
+      verifierType?: "programmatic" | "rubric" | "hybrid";
+      includeStarterDockerfile?: boolean;
+      attachToProject?: string;
+    }) =>
+      trainRequestJson<{ ok: boolean; environment: Record<string, unknown> }>(
+        "/api/train/environments/registry",
+        { method: "POST", body: { ...input, kind: "harbor", version: "1.0.0" } },
+        config,
+      ),
+
+    listEnvTasks: (slug: string) =>
+      trainRequestJson<{ slug: string; tasks: Array<Record<string, unknown>>; counts: { train: number; test: number; total: number } }>(
+        `/api/train/environments/${encodeURIComponent(slug)}/tasks`,
+        { method: "GET" },
+        config,
+      ),
+
+    addEnvTasks: (slug: string, tasks: Array<Record<string, unknown>>) =>
+      trainRequestJson<{ ok: boolean; slug: string; added: Array<Record<string, unknown>>; counts: { train: number; test: number; total: number } }>(
+        `/api/train/environments/${encodeURIComponent(slug)}/tasks`,
+        { method: "POST", body: { tasks } },
+        config,
+      ),
+
+    deleteEnvTask: (slug: string, taskId: string) =>
+      trainRequestJson<Record<string, unknown>>(
+        `/api/train/environments/${encodeURIComponent(slug)}/tasks?taskId=${encodeURIComponent(taskId)}`,
+        { method: "DELETE" },
+        config,
+      ),
+
+    analyzeEnvironment: (slug: string, opts: { focus?: string; count?: number; model?: string } = {}) =>
+      trainRequestJson<{ analysis: Record<string, unknown>; recommendedTasks: Array<Record<string, unknown>>; modelUsed: string }>(
+        `/api/train/environments/${encodeURIComponent(slug)}/analyze`,
+        { method: "POST", body: opts },
+        config,
+      ),
+
     get: (path: string) => trainRequestJson<unknown>(path, { method: "GET" }, config),
   };
 }
