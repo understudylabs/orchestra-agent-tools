@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DEFAULT_TRAIN_BASE_URL,
   createPkcePair,
   isLocalTrainBaseUrl,
   loadTrainCredentials,
@@ -13,6 +14,7 @@ import {
   validateTrainApiPath,
 } from "../dist/train/auth.js";
 import { TRAIN_MCP_TOOLS } from "../dist/train/mcp.js";
+import { buildTrainLinks, createTrainClient } from "../dist/train/client.js";
 
 test("createPkcePair produces valid S256 verifier and challenge", () => {
   const { verifier, challenge } = createPkcePair();
@@ -125,9 +127,68 @@ test("TRAIN_MCP_TOOLS exposes core Orchestra Train practitioner tools", () => {
     "train_list_env_tasks",
     "train_add_env_tasks",
     "train_analyze_environment",
+    "train_freeze_environment",
+    "train_list_env_snapshots",
+    "train_inspect_run",
+    "train_diff_runs",
   ]) {
     assert.ok(names.has(required), `Missing MCP tool ${required}`);
   }
+});
+
+test("buildTrainLinks generates deep UI links for runs, errors, diffs, and envs", () => {
+  const links = buildTrainLinks(DEFAULT_TRAIN_BASE_URL, {
+    project: "demo-dad",
+    runId: "run-a",
+    compareRunId: "run-b",
+    envSlug: "sql-bench",
+  });
+  assert.equal(links.overview, `${DEFAULT_TRAIN_BASE_URL}/train/overview?project=demo-dad`);
+  assert.equal(links.run, `${DEFAULT_TRAIN_BASE_URL}/train/evaluation?project=demo-dad&run=run-a`);
+  assert.equal(links.runErrors, `${DEFAULT_TRAIN_BASE_URL}/train/evaluation?project=demo-dad&run=run-a&focus=errors`);
+  assert.equal(links.diff, `${DEFAULT_TRAIN_BASE_URL}/train/evaluation?project=demo-dad&run=run-a&compare=run-b`);
+  assert.equal(links.environment, `${DEFAULT_TRAIN_BASE_URL}/train/environments/sql-bench?project=demo-dad`);
+});
+
+test("diffRuns computes gains, regressions, and token delta across shared tasks", async () => {
+  const client = createTrainClient({
+    baseUrl: "http://localhost:3111",
+    credentialsPath: join(tmpdir(), "nonexistent-train-creds-diff.json"),
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("run_id=run-a")) {
+        return new Response(
+          JSON.stringify({
+            games: [
+              { secret: "crane", solved: true, tokens: 1000 },
+              { secret: "slate", solved: false, tokens: 2000 },
+              { secret: "abbey", solved: true, tokens: 1200 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          games: [
+            { secret: "crane", solved: true, tokens: 600 },
+            { secret: "slate", solved: true, tokens: 800 },
+            { secret: "abbey", solved: false, tokens: 1000 },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  const diff = await client.diffRuns("run-a", "run-b", { project: "demo-dad" });
+  assert.equal(diff.shared_tasks, 3);
+  assert.equal(diff.counts.both_solved, 1);
+  assert.equal(diff.counts.gains_a_fail_b_pass, 1);
+  assert.equal(diff.counts.regressions_a_pass_b_fail, 1);
+  assert.equal(diff.gains[0].task, "slate");
+  assert.equal(diff.regressions[0].task, "abbey");
+  assert.equal(diff.token_delta, -600);
+  assert.ok(diff.links.diff?.includes("compare=run-b"));
 });
 
 test("production credentials stay on the production origin", async () => {

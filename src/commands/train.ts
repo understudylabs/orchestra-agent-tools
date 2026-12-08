@@ -405,6 +405,89 @@ export function registerTrainCommand(program: Command): void {
       }
     });
 
+  envCmd
+    .command("freeze <slug>")
+    .description("Freeze current tasks into an immutable SHA-256 versioned snapshot")
+    .option("--bump <level>", "Semver bump: patch, minor, or major", "patch")
+    .option("--version <semver>", "Explicit semver version (e.g. 1.1.0)")
+    .option("--note <text>", "Optional release note")
+    .option("--project <slug>", "Optional project slug for deep UI links")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(
+      async (
+        slug: string,
+        opts: { bump: string; version?: string; note?: string; project?: string; baseUrl?: string },
+      ) => {
+        try {
+          const client = createTrainClient({ baseUrl: opts.baseUrl });
+          const bump = opts.bump === "minor" || opts.bump === "major" ? opts.bump : "patch";
+          const res = await client.freezeEnvironment(slug, {
+            bump,
+            ...(opts.version ? { version: opts.version } : {}),
+            ...(opts.note ? { note: opts.note } : {}),
+            ...(opts.project ? { project: opts.project } : {}),
+          });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          handleErr(err);
+        }
+      },
+    );
+
+  envCmd
+    .command("snapshots <slug>")
+    .description("List immutable frozen snapshots for a Harbor environment")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(async (slug: string, opts: { baseUrl?: string }) => {
+      try {
+        const client = createTrainClient({ baseUrl: opts.baseUrl });
+        const res = await client.listEnvSnapshots(slug);
+        console.log(JSON.stringify(res, null, 2));
+      } catch (err) {
+        handleErr(err);
+      }
+    });
+
+  train
+    .command("inspect <runId>")
+    .description("Inspect per-task rollouts for a run (with solve/token summary and deep UI links)")
+    .option("--errors", "Show only failed, forced, or rejected tasks")
+    .option("--limit <n>", "Max tasks to return", "15")
+    .option("--project <slug>", "Project slug for deep UI links")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(async (runId: string, opts: { errors?: boolean; limit: string; project?: string; baseUrl?: string }) => {
+      try {
+        const client = createTrainClient({ baseUrl: opts.baseUrl });
+        const res = await client.inspectRun(runId, {
+          errorsOnly: Boolean(opts.errors),
+          limit: Number(opts.limit) || 15,
+          project: opts.project,
+        });
+        console.log(JSON.stringify(res, null, 2));
+      } catch (err) {
+        handleErr(err);
+      }
+    });
+
+  train
+    .command("diff <runA> <runB>")
+    .description("Compare two runs task-by-task (gains, regressions, token delta, and deep UI diff link)")
+    .option("--limit <n>", "Max gain/regression examples", "20")
+    .option("--project <slug>", "Project slug for deep UI links")
+    .option("--base-url <url>", "Override Orchestra Train URL")
+    .action(async (runA: string, runB: string, opts: { limit: string; project?: string; baseUrl?: string }) => {
+      try {
+        const client = createTrainClient({ baseUrl: opts.baseUrl });
+        const res = await client.diffRuns(runA, runB, {
+          limit: Number(opts.limit) || 20,
+          project: opts.project,
+        });
+        console.log(JSON.stringify(res, null, 2));
+      } catch (err) {
+        handleErr(err);
+      }
+    });
+
   train
     .command("mcp")
     .description("Start the Orchestra Train stdio MCP server for coding agents")

@@ -219,6 +219,59 @@ export const TRAIN_MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "train_freeze_environment",
+    description: "Freeze a Harbor environment's current tasks into an immutable SHA-256 versioned snapshot before running evaluations or training.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string", description: "Environment slug." },
+        bump: { type: "string", enum: ["patch", "minor", "major"], description: "Semver bump (default patch)." },
+        version: { type: "string", description: "Optional explicit semver version (e.g. 1.1.0)." },
+        note: { type: "string", description: "Optional snapshot release note." },
+      },
+    },
+  },
+  {
+    name: "train_list_env_snapshots",
+    description: "List all immutable frozen snapshots of a Harbor environment.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string", description: "Environment slug." },
+      },
+    },
+  },
+  {
+    name: "train_inspect_run",
+    description: "Inspect per-task rollouts for a run, summarize solve rate/tokens/forced answers, optionally filter to failing or forced tasks, and return deep UI links.",
+    inputSchema: {
+      type: "object",
+      required: ["run_id"],
+      properties: {
+        run_id: { type: "string", description: "Run ID to inspect." },
+        errors_only: { type: "boolean", description: "Only return failed, forced, or rejected tasks." },
+        limit: { type: "number", description: "Max task rows to return (default 15)." },
+        project: { type: "string", description: "Optional project slug for deep UI links." },
+      },
+    },
+  },
+  {
+    name: "train_diff_runs",
+    description: "Compare two runs task-by-task on shared tasks, reporting solve delta, token delta, gains (A fail -> B pass), regressions (A pass -> B fail), and deep UI diff links.",
+    inputSchema: {
+      type: "object",
+      required: ["run_a", "run_b"],
+      properties: {
+        run_a: { type: "string", description: "Baseline run ID." },
+        run_b: { type: "string", description: "Candidate run ID." },
+        limit: { type: "number", description: "Max gain/regression examples (default 20)." },
+        project: { type: "string", description: "Optional project slug for deep UI links." },
+      },
+    },
+  },
 ] as const;
 
 export function createTrainMcpServer(config: TrainAuthConfig = {}): Server {
@@ -346,6 +399,29 @@ export function createTrainMcpServer(config: TrainAuthConfig = {}): Server {
           result = await client.analyzeEnvironment(String(args.slug ?? ""), {
             ...(typeof args.focus === "string" ? { focus: args.focus } : {}),
             ...(typeof args.count === "number" ? { count: args.count } : {}),
+          });
+          break;
+        case "train_freeze_environment":
+          result = await client.freezeEnvironment(String(args.slug ?? ""), {
+            ...(args.bump === "minor" || args.bump === "major" || args.bump === "patch" ? { bump: args.bump } : {}),
+            ...(typeof args.version === "string" ? { version: args.version } : {}),
+            ...(typeof args.note === "string" ? { note: args.note } : {}),
+          });
+          break;
+        case "train_list_env_snapshots":
+          result = await client.listEnvSnapshots(String(args.slug ?? ""));
+          break;
+        case "train_inspect_run":
+          result = await client.inspectRun(String(args.run_id ?? ""), {
+            errorsOnly: Boolean(args.errors_only),
+            ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+            ...(typeof args.project === "string" ? { project: args.project } : {}),
+          });
+          break;
+        case "train_diff_runs":
+          result = await client.diffRuns(String(args.run_a ?? ""), String(args.run_b ?? ""), {
+            ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+            ...(typeof args.project === "string" ? { project: args.project } : {}),
           });
           break;
         default:

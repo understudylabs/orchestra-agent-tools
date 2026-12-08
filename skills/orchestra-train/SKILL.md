@@ -54,10 +54,15 @@ orchestra train gepa --project demo-dad --model inkling-2-small --generations 8
 # Stop an active run (writes a stop audit event)
 orchestra train stop <run-id>
 
-# Start an empty Harbor env, add tasks, and run the AI Task Analyst & Recommender
+# Start an empty Harbor env, add tasks, run the AI Task Analyst, and freeze an immutable snapshot
 orchestra train env create "SQL Migration Bench" --verifier programmatic --project demo-dad
 orchestra train env add-task sql-migration-bench --title "Null backfill" --prompt "..." --split train
 orchestra train env analyze sql-migration-bench --focus "held-out edge cases"
+orchestra train env freeze sql-migration-bench --bump patch
+
+# Inspect failing rollouts or diff two runs task-by-task (all responses include deep UI links)
+orchestra train inspect <run-id> --errors
+orchestra train diff <baseline-run-id> <candidate-run-id>
 ```
 
 ## MCP Server
