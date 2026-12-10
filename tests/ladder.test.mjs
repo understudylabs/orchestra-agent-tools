@@ -120,7 +120,7 @@ spec.loader.exec_module(m)
 server = m.QuietServer(("127.0.0.1", 0), m.Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
-    for asset, mime in [("orchestra-logo-forest.svg", "image/svg+xml"), ("inter-latin-variable.woff2", "font/woff2")]:
+    for asset, mime in [("orchestra-logo-dual-color-transparent-1000w.png", "image/png"), ("inter-latin-variable.woff2", "font/woff2")]:
         with urllib.request.urlopen("http://127.0.0.1:%s/brand/%s" % (server.server_port, asset)) as response:
             assert response.status == 200
             assert response.headers.get_content_type() == mime

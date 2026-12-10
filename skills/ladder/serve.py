@@ -989,7 +989,7 @@ class Handler(BaseHTTPRequestHandler):
         ctype = ("text/html" if fp.endswith(".html")
                  else "application/javascript" if fp.endswith(".js")
                  else "application/json" if fp.endswith(".json")
-                 else "image/svg+xml" if fp.endswith(".svg")
+                 else "image/png" if fp.endswith(".png")
                  else "font/woff2" if fp.endswith(".woff2") else "text/plain")
         with open(fp, "rb") as f:
             b = f.read()
