@@ -277,6 +277,11 @@ Identify the developer's current stage and load exactly one:
   [`../optimize-agentic-workload/SKILL.md`](../optimize-agentic-workload/SKILL.md)
   (verifiers env or resettable sandbox, model A/B through the gateway,
   prompt-GEPA for the cheap model).
+- **Make a Harbor 1.4 eval** — author or compile a canonical Harbor 1.4
+  separate-verifier benchmark from an idea, lossless `atif.v1` traces, a repo,
+  or Prime `verifiers` tasks (6-Ingredient Contract, `W0` snapshot, 3
+  Calibration Cards, HUD tri-state `pass | fail | infra_error`, 3-Point Gate) →
+  [`../make-harbor-eval/SKILL.md`](../make-harbor-eval/SKILL.md).
 - **RL / stateful-policy training handoff** — local RLM/distillation rungs are
   insufficient and the agent must *learn* multi-step behavior in external or
   hosted training →

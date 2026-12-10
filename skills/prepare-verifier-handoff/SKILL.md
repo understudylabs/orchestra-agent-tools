@@ -118,13 +118,19 @@ it is `needs_verifier`; revalidate hashes, oracle=1, sentinel rejection,
 deterministic reset, nonconstant reward, no leakage/live effects, and parser
 compatibility before packaging.
 
-## Stage 2 — Package for the partner
+## Stage 2 — Package for the partner (Harbor 1.4 interchange)
 
-With a conformant reset/step env, package it locally into a Prime Intellect
-Verifiers-compatible module, run a trainer-free conformance check, pin the
+With a conformant reset/step env, emit the canonical **Harbor 1.4**
+(`schema_version = "1.4"`, `[verifier] environment_mode = "separate"`, HUD
+tri-state `pass | fail | infra_error`) bundle — or convert a Prime `verifiers`
+module via `convertPrimeVerifiersTaskToHarbor14` in `dist/harbor/index.js` —
+run `validateHarbor14Bundle` + the 3-Point Anti-Reward-Inversion Gate
+(`nop=0%`, `oracle=100%`, `decoy=0%`, `CanonicalGroupSplitGuard`), pin the
 reward to the local scorer, and build the frozen-holdout **return-eval** that
-makes a partner-trained policy comparable to the pre-RL baseline. Packaging
-only — never uploading or training.
+makes a partner-trained policy comparable to the pre-RL baseline. See
+[`../make-harbor-eval/SKILL.md`](../make-harbor-eval/SKILL.md) for the
+6-Ingredient Contract and RL prompting hygiene rules. Packaging only — never
+uploading or training.
 
 Full playbook:
 [`references/stage-2-package-env.md`](references/stage-2-package-env.md).

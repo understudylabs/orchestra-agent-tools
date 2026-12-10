@@ -1,6 +1,6 @@
 {
   "name": "orchestra",
-  "description": "Improve LLM apps and agents from real traces — reduce cost/latency, raise quality/reliability, capture traces, build evals, run local optimization (GEPA), compare models/providers, and route through Orchestra.",
+  "description": "Improve LLM apps and agents from real traces — reduce cost/latency, raise quality/reliability, capture traces, build Harbor 1.4 evals (make-harbor-eval), run local optimization (GEPA), compare models/providers, and route through Orchestra.",
   "version": "0.10.19",
   "author": {
     "name": "Orchestra"
@@ -11,6 +11,9 @@
     "understudy",
     "llm",
     "evals",
+    "harbor",
+    "harbor-1.4",
+    "make-harbor-eval",
     "optimization",
     "gepa",
     "routing",

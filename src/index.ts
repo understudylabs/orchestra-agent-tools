@@ -98,6 +98,7 @@ export {
 } from "./evals/release-contracts.js";
 export { buildRejectionGuidance, classifyRejection, computeRecoveryOverJournals, computeRecoveryRates, loadGuidanceFile, readRolloutJournals, synthesizeMinimalExample } from "./rejection-guidance.js";
 export * from "./protocol-trajectory/index.js";
+export * from "./harbor/index.js";
 export {
   ExecutorCancellationReceiptSchema,
   ExecutorJobRefSchema,

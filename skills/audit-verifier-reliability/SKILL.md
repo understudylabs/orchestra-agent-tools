@@ -17,9 +17,15 @@ Never read holdout data, call providers, upload traces, include customer data,
 or spend money in this audit. Natural evidence cannot override an adversarial
 failure; missing natural coverage is `insufficient-evidence`.
 
-Use `evaluateTrustGate` from `src/verifier-trust/`. Keep raw trajectories out of
-receipts and retain the resulting hash-bound receipt with the calibration
-artifact (`understudy.verifier_calibration.v1`).
+Use `evaluateTrustGate` from `src/verifier-trust/` alongside the canonical
+**Harbor 1.4** 3-Point Anti-Reward-Inversion Gate (`evaluateThreePointGate` in
+`dist/harbor/index.js`, requiring `nop=0%`, `oracle=100%`, `decoy=0%`,
+`CanonicalGroupSplitGuard` zero-overlap, and HUD tri-state
+`pass | fail | infra_error` verdicts where infra errors never collapse into
+fake `0.0` scores). Keep raw trajectories out of receipts and retain the
+resulting hash-bound receipts (`understudy.verifier_calibration.v1` and
+`harbor.gate_receipt.v1`) together. See
+[`../make-harbor-eval/SKILL.md`](../make-harbor-eval/SKILL.md).
 
 ## Safety Gates
 

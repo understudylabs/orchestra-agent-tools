@@ -7,6 +7,9 @@
 
 export type TaskSplit = "train" | "dev" | "holdout" | "none";
 
+/** Harbor 1.4 HUD tri-state verdict — infra_error must never collapse into a fake 0.0 failure. */
+export type TriStateVerdict = "pass" | "fail" | "infra_error";
+
 /**
  * The production model that produced the source captures (additive; recorded
  * by the trace foundry from capture request metadata). `models` lists every
@@ -80,6 +83,10 @@ export type BenchmarkManifest = {
     strict_metric: string;
     dense_metric?: string | null;
     replayable?: boolean | null;
+    /** Harbor 1.4 separate-verifier isolation mode. */
+    environment_mode?: "separate" | "shared" | null;
+    /** Harbor 1.4 verifier semantics (hud_tristate separates infra_error from fail). */
+    semantics?: "hud_tristate" | "binary" | "dense" | null;
   };
   splits?: {
     boundary?: string | null;
@@ -102,7 +109,11 @@ export type EvalRow = {
   split?: TaskSplit | null;
   score?: number | null;
   subscores?: Record<string, number | null> | null;
-  status: "ok" | "error" | "skipped" | "unscored";
+  status: "ok" | "error" | "skipped" | "unscored" | "pass" | "fail" | "infra_error";
+  /** Harbor 1.4 HUD tri-state verdict (pass | fail | infra_error). */
+  verdict?: TriStateVerdict | null;
+  /** Machine-readable infrastructure error code when verdict/status is infra_error. */
+  infra_error_code?: string | null;
   model?: string | null;
   /** Additive arm label from the executor: "incumbent" rerun, "candidate", or a trivial calibration arm ("null_agent" / "spam_agent"). */
   arm_kind?: "incumbent" | "candidate" | "null_agent" | "spam_agent" | null;

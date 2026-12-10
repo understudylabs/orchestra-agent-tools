@@ -263,3 +263,36 @@ describe("leaderboard CI + statistical ties", () => {
     assert.equal(formatCI(null), "");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Harbor 1.4 HUD tri-state verdicts (pass | fail | infra_error).
+// ---------------------------------------------------------------------------
+import { isInfraErrorRow, rowTriStateVerdict } from "./.build/lib/scores.js";
+
+describe("Harbor 1.4 tri-state verdicts", () => {
+  it("excludes infra_error rows from score means even if a legacy producer wrote score=0", () => {
+    const rows = [
+      row({ task_id: "t1", status: "pass", verdict: "pass", score: 1 }),
+      row({ task_id: "t2", status: "infra_error", verdict: "infra_error", score: 0, infra_error_code: "TIMEOUT" }),
+      row({ task_id: "t3", status: "ok", verdict: "infra_error", score: null, infra_error_code: "MISSING_ARTIFACT" }),
+    ];
+    const [s] = computeLeaderboard(manifest, rows);
+    assert.equal(s.overall, 1, "infra_error must never collapse into a fake 0.0 failure");
+    assert.equal(s.scoredCount, 1);
+    assert.equal(s.infraErrorCount, 2);
+    assert.equal(s.errorCount, 2);
+    assert.equal(isInfraErrorRow(rows[1]), true);
+    assert.equal(rowTriStateVerdict(rows[0]), "pass");
+    assert.equal(rowTriStateVerdict(rows[1]), "infra_error");
+  });
+
+  it("all-infra_error arm yields overall=null instead of fake 0%", () => {
+    const rows = [
+      row({ task_id: "t1", status: "infra_error", verdict: "infra_error", score: null, infra_error_code: "PYTEST_INTERNAL_ERROR" }),
+    ];
+    const [s] = computeLeaderboard(manifest, rows);
+    assert.equal(s.overall, null);
+    assert.equal(s.scoredCount, 0);
+    assert.equal(s.infraErrorCount, 1);
+  });
+});

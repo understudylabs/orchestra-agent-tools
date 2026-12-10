@@ -136,7 +136,31 @@ export function WarningList({ warnings, compact }: { warnings: EvidenceWarning[]
   );
 }
 
+export function TriStateVerdictBadge({
+  verdict,
+  infraErrorCode,
+}: {
+  verdict: "pass" | "fail" | "infra_error";
+  infraErrorCode?: string | null;
+}) {
+  if (verdict === "pass") {
+    return <Badge className="text-ok border-ok/50">pass</Badge>;
+  }
+  if (verdict === "fail") {
+    return <Badge className="text-bad border-bad/40">fail</Badge>;
+  }
+  return (
+    <Badge className="text-warn border-warn/40">
+      <AlertTriangle className="h-3 w-3" />
+      {infraErrorCode ? `infra_error · ${infraErrorCode}` : "infra_error"}
+    </Badge>
+  );
+}
+
 export function StatusBadge({ status }: { status: string }) {
+  if (status === "pass" || status === "fail" || status === "infra_error") {
+    return <TriStateVerdictBadge verdict={status} />;
+  }
   const style =
     status === "ok" ? "text-ok border-ok/50" : status === "error" ? "text-bad border-bad/40" : "text-ink-muted";
   return <Badge className={style}>{status}</Badge>;

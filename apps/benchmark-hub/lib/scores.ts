@@ -1,5 +1,5 @@
 import { bootstrapCI, perTaskMeans, type BootstrapCI } from "./bootstrap";
-import type { BenchmarkManifest, CalibrationSummary, EvalRow, TaskSplit, TrivialFloor } from "./types";
+import type { BenchmarkManifest, CalibrationSummary, EvalRow, TaskSplit, TriStateVerdict, TrivialFloor } from "./types";
 
 export type CategoryDetail = {
   /** Mean strict score over scored rows in this category. */
@@ -22,6 +22,8 @@ export type ModelSummary = {
   scoredCount: number;
   unscoredCount: number;
   errorCount: number;
+  /** Harbor 1.4 HUD tri-state infrastructure errors — excluded from score means, never collapsed to fake 0.0. */
+  infraErrorCount: number;
   /** Rows a structural sentinel flagged (row.anomaly) — EXCLUDED from score/cost/latency aggregates by default, but always counted here. */
   anomalousCount: number;
   /** Σ cost over SCORED rows carrying a numeric cost; null when none do. */
@@ -60,6 +62,35 @@ export type LeaderboardOptions = {
 /** True when the executor's structural sentinels flagged this row (row.anomaly is an object with a kind). */
 export function isAnomalousRow(row: EvalRow): boolean {
   return row.anomaly != null && typeof row.anomaly === "object" && typeof row.anomaly.kind === "string";
+}
+
+/**
+ * True when a row represents a Harbor 1.4 HUD tri-state `infra_error`.
+ * Infra errors are NEVER collapsed into fake 0.0 task failures, even if a
+ * legacy producer accidentally wrote `score: 0`.
+ */
+export function isInfraErrorRow(row: EvalRow): boolean {
+  return row.verdict === "infra_error" || row.status === "infra_error";
+}
+
+/** Derive the HUD tri-state verdict (pass | fail | infra_error) for an eval row. */
+export function rowTriStateVerdict(row: EvalRow): TriStateVerdict | null {
+  if (isInfraErrorRow(row)) return "infra_error";
+  if (row.verdict === "pass" || row.status === "pass") return "pass";
+  if (row.verdict === "fail" || row.status === "fail") return "fail";
+  if (row.status === "ok" && typeof row.score === "number") {
+    return row.score >= 1 ? "pass" : "fail";
+  }
+  return null;
+}
+
+/** True when a row is a valid scored Harbor 1.4 / eval_result observation (never infra_error). */
+export function isScoredRow(row: EvalRow): boolean {
+  if (isInfraErrorRow(row)) return false;
+  if (row.status === "ok" || row.status === "pass" || row.status === "fail") {
+    return typeof row.score === "number" && Number.isFinite(row.score);
+  }
+  return false;
 }
 
 /** Trivial calibration arms (mirrors run-executor's TRIVIAL_ARM_KINDS). */
@@ -136,7 +167,7 @@ export function computeLeaderboard(
     // Anomaly-flagged rows never enter score/cost/latency aggregates unless
     // explicitly opted in — they are marked (counted below), not dropped.
     const trusted = options.includeAnomalous ? modelRows : modelRows.filter((r) => !isAnomalousRow(r));
-    const scored = trusted.filter((r) => r.status === "ok" && typeof r.score === "number");
+    const scored = trusted.filter(isScoredRow);
     const perCategory: Record<string, number | null> = {};
     const categoryDetail: Record<string, CategoryDetail> = {};
     for (const cat of manifest.taxonomy) {
@@ -179,7 +210,8 @@ export function computeLeaderboard(
       taskCount: new Set(modelRows.map((r) => r.task_id)).size,
       scoredCount: scored.length,
       unscoredCount: modelRows.filter((r) => r.status === "unscored" || r.status === "skipped").length,
-      errorCount: modelRows.filter((r) => r.status === "error").length,
+      errorCount: modelRows.filter((r) => r.status === "error" || isInfraErrorRow(r)).length,
+      infraErrorCount: modelRows.filter(isInfraErrorRow).length,
       anomalousCount: modelRows.filter(isAnomalousRow).length,
       totalCost,
       costPerSuccess,
@@ -207,7 +239,7 @@ export function categoryScoreSummary(
   const out: Record<string, { score: number | null; n: number }> = {};
   for (const cat of manifest.taxonomy) {
     const scored = pool.filter(
-      (r) => r.status === "ok" && typeof r.score === "number" && (r.category_id ?? categories.get(r.task_id)) === cat.category_id,
+      (r) => isScoredRow(r) && (r.category_id ?? categories.get(r.task_id)) === cat.category_id,
     );
     out[cat.category_id] = { score: mean(scored.map((r) => r.score as number)), n: scored.length };
   }
