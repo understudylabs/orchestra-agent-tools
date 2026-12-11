@@ -1,6 +1,6 @@
 {
   "name": "understudy-opencode-adapter",
-  "version": "0.10.19",
+  "version": "0.10.20",
   "skills": "./skills",
   "commands": "./commands"
 }

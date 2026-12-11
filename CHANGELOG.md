@@ -13,7 +13,11 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
-## [Unreleased]
+## [0.10.20] — 2026-12-11
+
+### Fixed
+
+- The command guard refuses commands whose options or arguments are built at run time: variables and parameter expansion (`$a`, `${a:-x}`, `$1`, `$@`), command substitution, arithmetic, process substitution, `eval`/`exec`/`sh -c` of dynamic text, unexpanded brace expansion, globs in options, `xargs`, and pipes or redirects into a shell (rule `shell.unresolved-argument`). Read-only commands such as `echo`, `cat`, `ls`, `cd`, `grep` and `test` can still take variables, as can `export` assignments, positional arguments to a single-quoted `bash -c` script, and a double-quoted `git commit -m "$(...)"`. Other programs now need literal options and arguments: write `mkdir -p build`, not `mkdir -p "$DIR"` (#584).
 
 ### Removed
 
