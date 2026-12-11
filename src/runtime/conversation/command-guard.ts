@@ -718,6 +718,7 @@ class Analysis {
   /** Checks one simple command. Returns the names of the programs it runs (including nested ones). */
   private command(command: ShellCommand, depth: number, topLevel: boolean): Set<string> {
     const names = new Set<string>();
+    this.lastReadsStdin = false;
     const wordFetches: boolean[] = [];
     for (const word of command.words) {
       let fetches = false;
