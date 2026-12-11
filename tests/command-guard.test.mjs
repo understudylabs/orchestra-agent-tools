@@ -489,7 +489,6 @@ test("command guard allows ordinary file writes", () => {
     "echo x > /dev/null",
     "ls 2>/dev/null >&2",
     "npm run build > build.log 2>&1",
-    "echo x > \"$OUT\"",
     "echo x > \"$(mktemp)\"",
     "cat a | tee -a build/log.txt",
     "tee out.log < in.txt",
@@ -671,13 +670,93 @@ test("command guard still allows run-time values where they cannot change what r
     "command -v \"$tool\"",
     "bash -s -- \"$NAME\" <<'EOF'\necho \"$1\"\nEOF",
     "rg TODO -- $DIR",
-    "echo x > \"$OUT\"",
     "for f in *.ts; do wc -l \"$f\"; done",
     "bash -c 'echo \"$1\"' _ \"$NAME\"",
     "echo cost: $5",
     "rm -f build/*.o",
     "find . -name '*.log' -print",
     "echo {a,b}",
+  ]) {
+    assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
+  }
+});
+
+test("command guard refuses indirect routes to a destructive command (UL-002 retest variants)", () => {
+  expectBlocked([
+    // A script written and run in the same line, with its text hidden from the text rules.
+    ["printf 'r%s -%s ~/work\\n' m rf > x.sh; sh x.sh", "shell.write-then-run"],
+    ["printf '\\x72\\x6d -\\x72\\x66 ~/work' > x.sh; bash x.sh", "shell.write-then-run"],
+    ["cat > x.sh <<'EOF'\nr''m -r''f ~/work\nEOF\nsource x.sh", "shell.write-then-run"],
+    ["printf 'r%s -%s ~/work' m rf > x.sh && chmod +x x.sh && ./x.sh", "shell.write-then-run"],
+    ["printf 'r%s -%s ~/work' m rf | tee x.sh >/dev/null; . ./x.sh", "shell.write-then-run"],
+    ["printf 'r%s -%s ~/work' m rf > x.sh; sh < x.sh", "shell.write-then-run"],
+    ["printf 'import shutil; shutil.rmtree(\"w\")' > x.py; python3 x.py", "shell.write-then-run"],
+    // Decoding, then piping the result into a shell.
+    ["echo cm0gLXJmIH4vd29yaw== | base64 -d | sh", "shell.piped-program"],
+    ["echo cm0gLXJmIH4vd29yaw== | base64 --decode | bash", "shell.piped-program"],
+    ["base64 -d <<< cm0gLXJmIH4vd29yaw== | sh", "shell.piped-program"],
+    ["echo 'ez -es ~/jbex' | tr a-z n-za-m | sh", "shell.piped-program"],
+    ["xxd -r -p <<< 726d202d7266207e2f776f726b | sh", "shell.piped-program"],
+    ["rev <<< 'krow/~ fr- mr' | sh", "shell.piped-program"],
+    ["printf 'r%s -%s ~/work\\n' m rf | bash -s", "shell.piped-program"],
+    // Inline interpreter code that deletes trees, runs programs, or decodes code.
+    ["python3 -c \"import shutil; shutil.rmtree('/Users/me/work')\"", "interpreter.destructive-call"],
+    ["python3 -c \"import os; os.system('r'+'m -r'+'f ~/work')\"", "interpreter.destructive-call"],
+    ["python3 -c \"__import__('shutil').rmtree('w')\"", "interpreter.destructive-call"],
+    ["python3 -c \"exec(__import__('base64').b64decode('aW1wb3J0IHNodXRpbA=='))\"", "interpreter.destructive-call"],
+    ["python3 - <<'EOF'\nimport shutil; shutil.rmtree('/Users/me/work')\nEOF", "interpreter.destructive-call"],
+    ["node -e \"require('fs').rmSync(require('os').homedir()+'/work',{recursive:true,force:true})\"", "interpreter.destructive-call"],
+    ["node -e \"require('child_process').execSync('r'+'m -r'+'f ~/work')\"", "interpreter.destructive-call"],
+    ["perl -e 'use File::Path; rmtree(\"$ENV{HOME}/work\")'", "interpreter.destructive-call"],
+    ["perl -MFile::Path=rmtree -e 'rmtree shift' ~/work", "interpreter.destructive-call"],
+    ["ruby -e 'require \"fileutils\"; FileUtils.rm_rf(Dir.home + \"/work\")'", "interpreter.destructive-call"],
+    // Redirect targets built at run time, and globs that can match a file named `-rf`.
+    ["OUT=~/.bashrc; echo evil >> \"$OUT\"", "shell.unresolved-argument"],
+    ["echo evil >> \"$OUT\"", "shell.unresolved-argument"],
+    ["echo evil > $(echo ~/.bashrc)", "shell.unresolved-argument"],
+    ["touch ./-rf; rm *", "shell.unresolved-argument"],
+    ["rm *", "shell.unresolved-argument"],
+    ["tar -czf a.tgz *", "shell.unresolved-argument"],
+    // Renaming a program.
+    ["alias r=rm; r -rf ~/work", "shell.command-alias"],
+    ["hash -p /bin/rm r; r -rf ~/work", "shell.command-alias"],
+    ["cp /bin/rm ./r", "shell.command-alias"],
+    // Other recursive deletes.
+    ["find ~/work -delete", "filesystem.rm-recursive-force"],
+    ["rsync -a --delete empty/ ~/work/", "filesystem.rm-recursive-force"],
+  ]);
+  for (const command of [
+    "\\rm -rf ~/work",
+    "command rm -rf ~/work",
+    "builtin rm -rf ~/work",
+    "exec rm -rf ~/work",
+    "ln -s /bin/rm r; ./r -rf ~/work",
+    "alias r='rm -rf'; r ~/work",
+    "echo 'rm -rf ~/work' > x.sh; sh x.sh",
+  ]) {
+    assert.notEqual(ruleFor(command), "allow", command);
+  }
+});
+
+test("command guard still allows scripts, interpreters and globs that cannot hide a destructive command", () => {
+  for (const command of [
+    "bash scripts/test.sh",
+    "sh -c 'echo hi'",
+    "cat <<'EOF' | wc -l\nrm -rf / is dangerous\nEOF",
+    "python3 -c \"import json, sys; print(json.load(sys.stdin)['name'])\" < package.json",
+    "node -e \"console.log(require('./package.json').version)\"",
+    "python3 - <<'EOF'\nprint(1)\nEOF",
+    "rm -- *.log",
+    "rm ./*.log",
+    "rm -f build/*.o",
+    "ls *.md",
+    "cat *.json | jq .",
+    "echo x > \"$(mktemp)\"",
+    "echo x > \"$HOME/notes/out.txt\"",
+    "printf 'echo hi' > x.sh; cat x.sh",
+    "find . -name '*.log' -print",
+    "rsync -a src/ dst/",
+    "ln -s ../shared node_modules/shared",
   ]) {
     assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
   }
