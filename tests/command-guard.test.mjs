@@ -187,7 +187,7 @@ test("command guard allows the commands agents run every day", () => {
     "terraform plan",
     "gh pr view 12 --json title",
     "gh api repos/x/y --jq .name",
-    "for f in a b; do rg 'rm -rf' $f; done",
+    "for f in a b; do rg 'rm -rf' -- \"$f\"; done",
     "case $1 in build) npm run build;; *) npm test;; esac",
     "./node_modules/.bin/tsc --noEmit",
     "~/bin/tool --version",
@@ -578,4 +578,107 @@ test("command guard keeps benchmark spend approval with the operator", () => {
   ]);
   assert.equal(ruleFor("cd ~/.understudy && cp /tmp/x spend-a*.json"), "filesystem.sensitive-path-write");
   assert.equal(ruleFor("orchestra trust show"), "allow");
+});
+
+test("command guard refuses options and arguments built at run time (UL-002)", () => {
+  const W = "~/work";
+  expectBlocked([
+    // Oneleet's round 1 retest example.
+    ["a=rf; rm -$a ~/work", "shell.unresolved-argument"],
+    // Parameter expansion in every form.
+    [`a=rf; rm -\${a} ${W}`, "shell.unresolved-argument"],
+    [`rm -\${a:-rf} ${W}`, "shell.unresolved-argument"],
+    [`rm -\${a#x} ${W}`, "shell.unresolved-argument"],
+    [`a='-rf ${W}'; rm $a`, "shell.unresolved-argument"],
+    [`a=rf; rm "-$a" ${W}`, "shell.unresolved-argument"],
+    [`set -- -rf; rm $1 ${W}`, "shell.unresolved-argument"],
+    [`set -- -rf ${W}; rm "$@"`, "shell.unresolved-argument"],
+    [`set -- -rf ${W}; rm $*`, "shell.unresolved-argument"],
+    [`f() { rm "$@"; }; f -rf ${W}`, "shell.unresolved-argument"],
+    // Command substitution, backticks and arithmetic.
+    [`rm -$(echo rf) ${W}`, "shell.unresolved-argument"],
+    [`rm -\`echo rf\` ${W}`, "shell.unresolved-argument"],
+    [`rm "$(printf -- -rf)" ${W}`, "shell.unresolved-argument"],
+    ["kill -$((3 * 3)) -1", "shell.unresolved-argument"],
+    ["kill -$[3 * 3] -1", "shell.unresolved-argument"],
+    // Process substitution, xargs and pipes into a shell.
+    [`xargs rm < <(printf -- "-%s" rf)`, "shell.unresolved-argument"],
+    ["cp <(printf x) $DEST", "shell.unresolved-argument"],
+    [`echo -rf ${W} | xargs rm`, "shell.unresolved-argument"],
+    [`a=rf; echo rm -$a ${W} | sh`, "shell.unresolved-argument"],
+    [`bash < <(echo rm -$a ${W})`, "shell.unresolved-argument"],
+    [`sh < "$SCRIPT"`, "shell.unresolved-argument"],
+    // eval, exec and sh -c of a dynamic string.
+    [`a=rf; eval "rm -$a ${W}"`, "shell.unresolved-argument"],
+    ["eval $cmd", "shell.unresolved-command-name"],
+    [`a=rf; exec rm -$a ${W}`, "shell.unresolved-argument"],
+    [`a=rf; sh -c "rm -$a ${W}"`, "shell.unresolved-argument"],
+    [`sh -c 'rm -$1 ${W}' _ rf`, "shell.unresolved-argument"],
+    ['bash -c "$cmd"', "shell.unresolved-command-name"],
+    [`bash $opt 'rm -$1 ${W}' _ rf`, "shell.unresolved-argument"],
+    [`sh <<< "rm -$a ${W}"`, "shell.unresolved-argument"],
+    [`bash <<'EOF'\nrm -$a ${W}\nEOF`, "shell.unresolved-argument"],
+    // Brace expansion the parser does not expand, and globs in options.
+    [`rm -{q..r} x`, "shell.unresolved-argument"],
+    [`rm "-"{rf,} ${W}`, "shell.unresolved-argument"],
+    [`rm -[r]? ${W}`, "shell.unresolved-argument"],
+    [`rm -?f ${W}`, "shell.unresolved-argument"],
+    // Wrappers: an unquoted $X can split into more words, including a program.
+    ["sudo -u $u echo hi", "shell.unresolved-argument"],
+    ["env X=$y true", "shell.unresolved-argument"],
+    ["timeout $t rm -$a x", "shell.unresolved-argument"],
+    ["find . -exec rm -$a {} +", "shell.unresolved-argument"],
+    // Other guarded programs.
+    ["f=--force; git push $f origin feature", "shell.unresolved-argument"],
+    ["m=--hard; git reset $m", "shell.unresolved-argument"],
+    ["git log $opt", "shell.unresolved-argument"],
+    ["rg $opt TODO", "shell.unresolved-argument"],
+    ["export GIT_PAGER=\"$p\"", "shell.unresolved-argument"],
+    ["d=/dev/disk2; dd if=x of=$d", "shell.unresolved-argument"],
+    ["t=~/.bashrc; tee -a $t < x", "shell.unresolved-argument"],
+    // Review follow-ups: xargs into a shell, git -m that splits or is not a commit, a `--` that is an option value, sourced paths.
+    ["printf 'rm -%s ~/work' rf | xargs -d '\\n' sh -c", "shell.unresolved-argument"],
+    ["COUNT='1 --open-files-in-pager=./helper'; git grep -m $COUNT TODO", "shell.unresolved-argument"],
+    ["git commit -m $msg", "shell.unresolved-argument"],
+    ["git log --oneline -- \"$FILE\"", "shell.unresolved-argument"],
+    ["rg -e -- $x", "shell.unresolved-argument"],
+    ["source $f", "shell.unresolved-argument"],
+    [". \"$f\"", "shell.unresolved-argument"],
+  ]);
+  // Refused by the text rules too, since the letters are visible.
+  assert.notEqual(ruleFor(`rm -{r..r}f ${W}`), "allow");
+  // ANSI-C quoting is literal text: the parser decodes it, so the usual rule applies.
+  assert.equal(ruleFor(`rm $'-rf' ${W}`), "filesystem.rm-recursive-force");
+  assert.equal(ruleFor("rm $'-rf' ~"), "filesystem.rm-critical-target");
+});
+
+test("command guard still allows run-time values where they cannot change what runs", () => {
+  for (const command of [
+    "echo \"$HOME\" $PATH",
+    "printf '%s\\n' \"$(date)\"",
+    "cat \"$FILE\" | head -n 5",
+    "ls -la $DIR",
+    "cd \"$DIR\" && ls",
+    "grep -rn \"$PATTERN\" src",
+    "[ -n \"$CI\" ] && echo ci",
+    "test -f \"$f\" || exit 1",
+    "export PATH=\"$HOME/bin:$PATH\"",
+    "export VERSION=$(cat VERSION)",
+    "VERSION=$(git describe) npm run build",
+    "git commit -m \"$(cat <<'EOF'\nfix: thing\nEOF\n)\"",
+    "git log -- \"$FILE\"",
+    "if VERSION=\"$V\" npm test; then echo ok; fi",
+    "command -v \"$tool\"",
+    "bash -s -- \"$NAME\" <<'EOF'\necho \"$1\"\nEOF",
+    "rg TODO -- $DIR",
+    "echo x > \"$OUT\"",
+    "for f in *.ts; do wc -l \"$f\"; done",
+    "bash -c 'echo \"$1\"' _ \"$NAME\"",
+    "echo cost: $5",
+    "rm -f build/*.o",
+    "find . -name '*.log' -print",
+    "echo {a,b}",
+  ]) {
+    assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
+  }
 });
