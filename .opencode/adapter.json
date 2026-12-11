@@ -2,5 +2,6 @@
   "name": "understudy-opencode-adapter",
   "version": "0.10.19",
   "skills": "./skills",
+  "featured_skills": ["understudy", "onboard", "make-harbor-eval", "orchestra-train"],
   "commands": "./commands"
 }

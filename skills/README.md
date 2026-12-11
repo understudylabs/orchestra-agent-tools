@@ -111,6 +111,12 @@ group it belongs to.
   [`reference.md`](capture-evidence/reference.md); the "no traces yet? start
   from a public benchmark" on-ramp — AutomationBench, Harvey LAB — in
   [`references/public-benchmark-path.md`](capture-evidence/references/public-benchmark-path.md).)
+- [`make-harbor-eval`](make-harbor-eval/SKILL.md) authors, calibrates, and
+  validates canonical **Harbor 1.4** (`schema_version = "1.4"`) separate-verifier
+  bundles with HUD tri-state verdicts (`pass | fail | infra_error`), lossless
+  `atif.v1` traces, 3 model-blind calibration cards, 3-Point Anti-Reward-Inversion
+  Gate receipts (`nop=0%`, `oracle=100%`, `decoy=0%`, `CanonicalGroupSplitGuard`),
+  and Prime `verifiers` -> Harbor 1.4 conversion.
 - [`design-simulated-environment`](design-simulated-environment/SKILL.md)
   builds a seeded, synthetic, scorable environment (AutomationBench /
   verifiers style) plus final-state validator so any candidate model can run a

@@ -248,6 +248,13 @@ export function Leaderboard({
                               <Badge className="text-faint">floor</Badge>
                             </span>
                           )}
+                          {s.infraErrorCount > 0 && (
+                            <span title="Harbor 1.4 HUD tri-state infra_error rows — excluded from score means, never collapsed to fake 0.0">
+                              <Badge className="border-warn/40 text-warn">
+                                {s.infraErrorCount} infra_error
+                              </Badge>
+                            </span>
+                          )}
                           {showRoute && <RouteBadge route={s.route} />}
                         </span>
                       </td>
@@ -317,6 +324,12 @@ export function Leaderboard({
                                   <span className="n">errors</span>
                                   <span className="v" style={s.errorCount > 0 ? { color: "var(--bad)" } : undefined}>
                                     {s.errorCount}
+                                  </span>
+                                </div>
+                                <div className="u-subt">
+                                  <span className="n">infra_error (excluded)</span>
+                                  <span className="v" style={s.infraErrorCount > 0 ? { color: "var(--warn)" } : undefined}>
+                                    {s.infraErrorCount}
                                   </span>
                                 </div>
                                 <div className="u-subt">

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orchestra.ai/schemas/harbor-1.4/gate-receipt.schema.json",
+  "title": "Harbor 1.4 3-Point Anti-Reward-Inversion Gate Receipt",
+  "description": "Hash-bound verification receipt requiring nop=0%, oracle=100%, decoy=0%, 0 harbor lint errors, and CanonicalGroupSplitGuard zero-overlap.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "harbor_version",
+    "task_slug",
+    "bundle_sha256",
+    "harbor_lint",
+    "three_point_gate",
+    "split_guard",
+    "passed",
+    "blocking_errors",
+    "warnings",
+    "created_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "harbor.gate_receipt.v1"
+    },
+    "harbor_version": {
+      "const": "1.4"
+    },
+    "task_slug": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bundle_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sealed_test_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "harbor_lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["valid", "error_count", "warning_count", "errors", "warnings"],
+      "properties": {
+        "valid": { "type": "boolean" },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "warning_count": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "three_point_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nop", "oracle", "decoy", "passed"],
+      "properties": {
+        "nop": { "$ref": "#/$defs/gate_arm" },
+        "oracle": { "$ref": "#/$defs/gate_arm" },
+        "decoy": { "$ref": "#/$defs/gate_arm" },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "split_guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guard",
+        "entity_key_field",
+        "splits_checked",
+        "overlapping_entities",
+        "overlapping_task_hashes",
+        "sealed_test_sha256",
+        "passed"
+      ],
+      "properties": {
+        "guard": { "const": "CanonicalGroupSplitGuard" },
+        "entity_key_field": { "type": "string", "minLength": 1 },
+        "splits_checked": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["train", "dev", "test", "sealed_test"] }
+        },
+        "overlapping_entities": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "overlapping_task_hashes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "sealed_test_sha256": {
+          "type": ["string", "null"]
+        },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "blocking_errors": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "gate_arm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass_rate", "verdict", "expected_pass_rate", "passed"],
+      "properties": {
+        "pass_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "verdict": { "type": "string", "enum": ["pass", "fail", "infra_error"] },
+        "expected_pass_rate": { "type": "number", "enum": [0, 1] },
+        "passed": { "type": "boolean" },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orchestra.ai/schemas/harbor-1.4/task.schema.json",
+  "title": "Harbor 1.4 Task Bundle",
+  "description": "Canonical Harbor 1.4 separate-verifier task bundle with HUD tri-state semantics and deterministic world snapshot metadata.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_slug",
+    "domain",
+    "split",
+    "canonical_entity_id",
+    "verifier",
+    "environment",
+    "files",
+    "sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.4"
+    },
+    "task_slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,79}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "domain": {
+      "type": "string",
+      "minLength": 1
+    },
+    "split": {
+      "type": "string",
+      "enum": ["train", "dev", "test", "sealed_test"]
+    },
+    "canonical_entity_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Canonical entity key used by CanonicalGroupSplitGuard to enforce zero entity leakage across splits."
+    },
+    "verifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment_mode", "semantics"],
+      "properties": {
+        "environment_mode": {
+          "const": "separate",
+          "description": "Harbor 1.4 separate-verifier mode seals tests/ away from the agent container."
+        },
+        "semantics": {
+          "const": "hud_tristate",
+          "description": "HUD tri-state verdict semantics: pass (1), fail (0), or infra_error (null)."
+        },
+        "timeout_sec": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "collect": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "destination"],
+            "properties": {
+              "source": { "type": "string", "minLength": 1 },
+              "destination": { "type": "string", "minLength": 1 },
+              "fail_closed": { "type": "boolean", "default": true }
+            }
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["network_mode"],
+      "properties": {
+        "network_mode": {
+          "type": "string",
+          "enum": ["no-network", "isolated"]
+        },
+        "cartridge_family": {
+          "type": "string",
+          "enum": [
+            "sql-ledger",
+            "git-repo",
+            "document-pack",
+            "mocked-saas-world",
+            "custom"
+          ]
+        },
+        "tool_surface_mode": {
+          "type": "string",
+          "enum": ["api", "zapier", "cli", "mcp"]
+        },
+        "current_time": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Frozen deterministic world clock injected via WORLD_CURRENT_TIME."
+        },
+        "allowed_services": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "required": [
+        "task.toml",
+        "instruction.md",
+        "environment/Dockerfile",
+        "solution/solve.sh",
+        "tests/test.sh",
+        "tests/test_state.py"
+      ],
+      "properties": {
+        "task.toml": { "type": "string", "minLength": 1 },
+        "instruction.md": { "type": "string", "minLength": 1 },
+        "environment/Dockerfile": { "type": "string", "minLength": 1 },
+        "environment/seed_fixture.py": { "type": "string" },
+        "environment/w0_snapshot.json": { "type": "string" },
+        "environment/allowed_services.json": { "type": "string" },
+        "environment/cartridge_config.json": { "type": "string" },
+        "solution/solve.sh": { "type": "string", "minLength": 1 },
+        "solution/decoy.sh": { "type": "string" },
+        "decoy/wrong.sh": { "type": "string" },
+        "tests/test.sh": { "type": "string", "minLength": 1 },
+        "tests/test_state.py": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": { "type": "string" }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "source_trace_id": {
+      "type": "string"
+    }
+  }
+}

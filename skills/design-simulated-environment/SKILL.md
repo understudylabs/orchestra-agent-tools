@@ -225,24 +225,28 @@ never copy it into a new trace-derived environment. Use the helper lifecycle in
 Re-audit upstream before changing the generator's commit pin, then smoke-install
 and import the generated package against that exact commit.
 
-## Export targets
+## Export targets (Harbor 1.4 canonical interchange)
 
-A finished environment need not stay local-only. `benchmark.v1` already
-records external lineage via `provenance.imported_from`
-(`format: verifiers.v1 | verifiers.v0 | harbor | inspect_ai |
-automationbench | hf-dataset | other`, plus `ref`/`version`/`license`), and
-the same formats work in reverse as export targets:
+**Harbor 1.4 (`schema_version = "1.4"`)** is Orchestra's single canonical
+interchange format across evals, trace ingestion, calibration, and RL handoff
+(see [`../make-harbor-eval/SKILL.md`](../make-harbor-eval/SKILL.md) and
+`schemas/harbor-1.4/`). `benchmark.v1` already records external lineage via
+`provenance.imported_from` (`format: verifiers.v1 | verifiers.v0 | harbor |
+inspect_ai | automationbench | hf-dataset | other`, plus `ref`/`version`/`license`),
+and the same formats work in reverse as export targets:
 
-- **Harbor** (github.com/harbor-framework/harbor) — a task directory per
-  task: `task.toml` carrying the task's **semver version** (the same
-  major/minor/patch contract as our task versioning) and `dataset.toml`
-  pinning inputs by **sha256 digests**. Our per-task `version` +
-  `content_hashes` map onto that shape directly.
-- **verifiers / Prime Intellect Environments Hub** — package the env as a
-  `verifiers` v1 environment (the shape `orchestra traces build-benchmark`
-  already generates) and publish to the Environments Hub; record the hub
-  slug and pinned version so a re-import round-trips through
-  `imported_from`.
+- **Harbor 1.4 (default interchange target)** — a separate-verifier task
+  directory per task: `task.toml` with `schema_version = "1.4"`,
+  `[verifier] environment_mode = "separate"`, `semantics = "hud_tristate"`
+  (`pass | fail | infra_error`), `[[verifier.collect]]` fail-closed artifact
+  handoff, and `CanonicalGroupSplitGuard` entity keys. Validate with
+  `validateHarbor14Bundle` and `evaluateThreePointGate` (`nop=0%`,
+  `oracle=100%`, `decoy=0%`) from `dist/harbor/index.js`.
+- **Prime `verifiers` -> Harbor 1.4 adapter** — convert AutomationBench /
+  `verifiers` tasks deterministically with `convertPrimeVerifiersTaskToHarbor14`
+  (strict `WorldState` parity `extra="forbid"`, `api`/`zapier` tool-surface
+  router, frozen `WORLD_CURRENT_TIME` clock, and atomic `world_end_state.json`
+  persistence).
 
 Manifests carry references and digests, never inline gold, prompts, or
 secrets — that rule holds for exports too.

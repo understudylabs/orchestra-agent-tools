@@ -2,5 +2,6 @@
   "name": "understudy-devin-adapter",
   "version": "0.10.19",
   "skills": "./skills",
+  "featured_skills": ["understudy", "onboard", "make-harbor-eval", "orchestra-train"],
   "discovery": "AGENTS.md rule injection + knowledge notes"
 }

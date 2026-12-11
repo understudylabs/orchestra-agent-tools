@@ -23,8 +23,12 @@ node scripts/difficulty-calibration.mjs --run path/to/synthetic-run.json --out r
 Scores at or above `0.95` are saturated only when the band has at least 10
 scored rows; insufficient sample takes precedence and remains `caution`.
 Only sufficiently sampled bands below the threshold are `measurable` and
-`invest`. Keep fixture, split, scoring protocol, and source hash visible, and
-use dev/train data for decisions—never holdout data.
+`invest`. Under **Harbor 1.4** HUD tri-state semantics (`pass | fail |
+infra_error`), exclude `infra_error` (`reward: null`) rows from score means so
+harness/runtime faults never masquerade as fake `0.0` headroom; see
+[`../make-harbor-eval/SKILL.md`](../make-harbor-eval/SKILL.md). Keep fixture,
+split, scoring protocol, and source hash visible, and use dev/train data for
+decisions—never holdout data.
 
 ## Safety Gates
 

@@ -25,31 +25,41 @@
   color-scheme: light dark;
   background-color: var(--background) !important;
 
-  /* ---- Public trace-viewer theme contract (verbatim) ---- */
-  --background: light-dark(rgb(255 255 255), rgb(24 24 24));
-  --foreground: light-dark(rgb(26 28 31), rgb(255 255 255));
-  --card: color-mix(in oklab, var(--foreground) 5%, transparent);
+  /* ---- Orchestra Design Language v3.3 tokens (light-dark reconciled) ---- */
+  --background: light-dark(#fffdfa, rgb(24 24 24));
+  --foreground: light-dark(#13191d, rgb(255 255 255));
+  --card: light-dark(#ffffff, color-mix(in oklab, var(--foreground) 5%, transparent));
   --card-foreground: var(--foreground);
-  --popover: light-dark(rgb(255 255 255), rgb(45 45 45));
+  --popover: light-dark(#ffffff, rgb(45 45 45));
   --popover-foreground: var(--foreground);
-  --primary: light-dark(rgb(51 156 255), rgb(131 195 255));
-  --primary-foreground: light-dark(rgb(255 255 255), rgb(13 13 13));
-  --secondary: light-dark(rgb(255 255 255 / 96%), rgb(54 54 54 / 96%));
+  --primary: light-dark(#33566a, rgb(131 195 255));
+  --primary-foreground: light-dark(#fffdfa, rgb(13 13 13));
+  --secondary: light-dark(#eceff3, rgb(54 54 54 / 96%));
   --secondary-foreground: var(--foreground);
-  --muted: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --muted-foreground: light-dark(
-    rgb(26 28 31 / 49.4%),
-    rgb(255 255 255 / 49.8%)
-  );
-  --accent: light-dark(rgb(229 242 255), rgb(13 39 63));
+  --muted: light-dark(#eceff3, color-mix(in srgb, var(--foreground) 10%, transparent));
+  --muted-foreground: light-dark(#5a646d, rgb(255 255 255 / 58%));
+  --faint-foreground: light-dark(#8a949e, rgb(255 255 255 / 42%));
+  --accent: light-dark(#eaf4fc, rgb(13 39 63));
   --accent-foreground: var(--primary);
-  --destructive: light-dark(rgb(226 85 7), rgb(255 133 73));
-  --border: light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%));
-  --input: light-dark(
-    rgb(26 28 31 / 11.8%),
-    color-mix(in oklab, rgb(0 0 0) 10%, transparent)
-  );
-  --ring: light-dark(rgb(51 156 255), rgb(131 195 255 / 76%));
+  --destructive: light-dark(#c23b2a, rgb(255 133 73));
+  --destructive-foreground: #fffdfa;
+  --positive: light-dark(#15803d, rgb(63 185 80));
+  --positive-bg: light-dark(rgb(21 128 61 / 0.08), rgb(63 185 80 / 0.12));
+  --negative: var(--destructive);
+  --negative-bg: light-dark(#fbeae6, rgb(255 133 73 / 0.12));
+  --success: var(--positive);
+  --warning: light-dark(#b45309, rgb(210 153 34));
+  --warning-bg: light-dark(rgb(180 83 9 / 0.08), rgb(210 153 34 / 0.12));
+  --info: light-dark(#33566a, rgb(131 195 255));
+  --info-bg: light-dark(#eaf4fc, rgb(13 39 63));
+  --brand-surface: #33566a;
+  --on-brand-surface: #fffdfa;
+  --highlight: #4fa6e5;
+  --on-highlight: #13191d;
+  --border: light-dark(rgb(19 25 29 / 12%), rgb(255 255 255 / 10%));
+  --border-subtle: light-dark(rgb(19 25 29 / 6%), rgb(255 255 255 / 6%));
+  --input: light-dark(#8a949e, color-mix(in oklab, rgb(0 0 0) 10%, transparent));
+  --ring: light-dark(#33566a, rgb(131 195 255 / 76%));
   --font-size-base: 14px;
   --viz-series-1: var(--primary);
   --viz-series-2: light-dark(rgb(243 136 59), rgb(245 154 86));
@@ -59,10 +69,10 @@
   --viz-series-6: light-dark(rgb(58 185 177), rgb(90 203 194));
 
   /* Contract implementation tier (fonts, type scale, radii, shadow) */
-  --font-sans: -apple-system, system-ui, "Segoe UI", sans-serif;
+  --font-sans: "Inter", -apple-system, system-ui, "Segoe UI", sans-serif;
   --font-mono:
-    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
-    monospace;
+    "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
   --font-size-normal: max(11px, var(--font-size-base));
   --font-size-tooltip: calc(var(--font-size-base) - 1px);
   --font-size-small: max(11px, calc(var(--font-size-base) - 2px));
@@ -74,7 +84,7 @@
   --line-height-normal: calc(var(--font-size-normal) * 1.5);
   --line-height-tooltip: calc(var(--font-size-tooltip) * 1.4285714286);
   --line-height-small: calc(var(--font-size-small) + 4px);
-  --radius: 12.5px;
+  --radius: 0.75rem;
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -82,13 +92,10 @@
   --radius-full: 9999px;
   --shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 8%);
 
-  /* ---- Hub extensions (proposed contract additions) ---- */
-  /* State colors: bad = contract --destructive; ok/warn picked to pass AA
-     text contrast on both --background values (validated: ok 5.01/6.99,
-     warn 4.87/7.03 light/dark). */
-  --ok: light-dark(rgb(22 128 61), rgb(63 185 80));
-  --warn: light-dark(rgb(154 103 0), rgb(210 153 34));
-  --bad: var(--destructive);
+  /* ---- Hub state aliases mapped onto Orchestra Design Language v3.3 ---- */
+  --ok: var(--positive);
+  --warn: var(--warning);
+  --bad: var(--negative);
   --warn-ink: var(--warn);
   --warn-border: color-mix(in srgb, var(--warn) 40%, transparent);
   --warn-bg: color-mix(in srgb, var(--warn) 8%, transparent);

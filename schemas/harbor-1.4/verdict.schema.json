@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orchestra.ai/schemas/harbor-1.4/verdict.schema.json",
+  "title": "Harbor 1.4 HUD Tri-State Verdict",
+  "description": "Tri-state verifier verdict contract (pass | fail | infra_error). Infrastructure errors must emit reward=null and never collapse into a fake 0.0 task failure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "reward", "reason"],
+  "properties": {
+    "schema_version": {
+      "const": "harbor.verdict.v1"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["pass", "fail", "infra_error"]
+    },
+    "reward": {
+      "type": ["number", "null"],
+      "enum": [1, 0, null]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "exit_code": {
+      "type": ["integer", "null"]
+    },
+    "infra_error_code": {
+      "type": "string",
+      "enum": [
+        "HARNESS_ERROR",
+        "TIMEOUT",
+        "RUNTIME_ERROR",
+        "PYTEST_INTERNAL_ERROR",
+        "MISSING_ARTIFACT",
+        "CORRUPT_ARTIFACT"
+      ]
+    },
+    "partial_credit": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "pass" } } },
+      "then": { "properties": { "reward": { "const": 1 } } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "fail" } } },
+      "then": { "properties": { "reward": { "const": 0 } } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "infra_error" } } },
+      "then": {
+        "required": ["infra_error_code"],
+        "properties": { "reward": { "type": "null" } }
+      }
+    }
+  ]
+}

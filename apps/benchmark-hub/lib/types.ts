@@ -43,5 +43,6 @@ export type {
   TaskSplit,
   TaxonomyCategory,
   ToolUsageRow,
+  TriStateVerdict,
   TrivialFloor,
 } from "../../../dist/benchmark-hub-types.js";

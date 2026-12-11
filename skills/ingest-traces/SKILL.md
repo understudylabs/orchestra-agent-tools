@@ -157,12 +157,16 @@ trajectory reproduction.
    request (a system-prompt heading, a template name, an endpoint). Record the
    exact pattern used per group so the classification is auditable and
    re-runnable.
-2. **Filter to the replayable unit.** Keep the calls that constitute the task
-   (e.g. single-turn extraction calls with a completed stop reason); drop
-   scaffolding (sub-agent spawns, retries, health probes). The lossless
-   conversation history (`request.messages` or equivalent) is the canonical
-   replay surface — record that invariant in the manifest; never evaluate
-   against a lossy projection.
+2. **Filter to the replayable unit (ATIF / Harbor 1.4).** Keep the calls that
+   constitute the task (e.g. single-turn extraction calls with a completed stop
+   reason); drop scaffolding (sub-agent spawns, retries, health probes). The
+   lossless multi-turn conversation history (`atif.v1` per
+   `schemas/harbor-1.4/atif-trace.schema.json`, `loss_ratio == 0`) is the
+   canonical replay surface — validate with `validateAtifTrace` from
+   `dist/harbor/index.js` and compile downstream tasks into **Harbor 1.4**
+   separate-verifier bundles via
+   [`../make-harbor-eval/SKILL.md`](../make-harbor-eval/SKILL.md); never
+   evaluate against a lossy projection.
 3. **Slice and freeze.** Per workload group, cut a dev set and a disjoint
    held-out set, choosing for shape diversity (size, tool mix, turn count),
    and freeze each as a list of relative keys with a hash. A frozen slice is
