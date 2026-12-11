@@ -17,6 +17,14 @@ export type ShellWord = {
   substitutions: ShellScript[];
   /** For an unquoted word with one comma brace group (a{b,c}d), the words bash expands it into. */
   braceExpansion?: string[];
+  /**
+   * True when the shell would build the word at run time, so `value` is not
+   * what the program receives: a parameter, command, arithmetic or process
+   * substitution, or a brace expansion the parser does not expand.
+   */
+  dynamic?: boolean;
+  /** True when the word has an unquoted glob character (`*`, `?`, `[`). */
+  glob?: boolean;
 };
 
 export type ShellRedirect = {
@@ -86,6 +94,8 @@ function expandBraces(value: string): string[] {
 type PendingHeredoc = { delimiter: string; stripTabs: boolean; quoted: boolean; redirect: ShellRedirect };
 
 class Parser {
+  /** Set when readExpansion reads a real expansion; readWord resets it for each word. */
+  private sawExpansion = false;
   private pos = 0;
   private parenDepth = 0;
   /** Paren depth at each open `case`, so `pattern)` is not read as a closing paren. */
@@ -279,10 +289,15 @@ class Parser {
     const start = this.pos;
     let value = "";
     let plain = true;
+    let glob = false;
+    let unquotedBrace = false;
+    this.sawExpansion = false;
     const substitutions: ShellScript[] = [];
     while (this.pos < src.length) {
       const c = src[this.pos];
       if (c !== "\\" && c !== "'" && c !== "\"" && c !== "$" && c !== "`" && !WORD_BREAK.has(c)) {
+        if (c === "*" || c === "?" || c === "[") glob = true;
+        if (c === "{") unquotedBrace = true;
         value += c;
         this.pos += 1;
         continue;
@@ -292,6 +307,7 @@ class Parser {
         plain = false;
         const inner = this.readNested(this.pos + 2);
         substitutions.push(inner.script);
+        this.sawExpansion = true;
         value += src.slice(this.pos, inner.end);
         this.pos = inner.end;
         continue;
@@ -334,6 +350,12 @@ class Parser {
       substitutions,
     };
     if (plain && /\{[^{}]*,[^{}]*\}/.test(value)) word.braceExpansion = expandBraces(value);
+    const braceGroup = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
+    // A brace list next to quotes or expansions, a sequence ({a..z}), or one left over after expansion.
+    const unexpandedBrace =
+      unquotedBrace && (word.braceExpansion ?? [value]).some((item) => braceGroup.test(item));
+    if (this.sawExpansion || unexpandedBrace) word.dynamic = true;
+    if (glob) word.glob = true;
     return word;
   }
 
@@ -408,6 +430,8 @@ class Parser {
   private readExpansion(substitutions: ShellScript[]): string {
     const src = this.src;
     const start = this.pos;
+    // A `$` followed by anything but a name, digit, special parameter, `{`, `(` or `[` is a literal dollar sign.
+    if (src[this.pos] === "`" || /[A-Za-z0-9_@*#?$!{(\[-]/.test(src[this.pos + 1] ?? "")) this.sawExpansion = true;
     if (src[this.pos] === "`") {
       let raw = "";
       let cursor = this.pos + 1;
