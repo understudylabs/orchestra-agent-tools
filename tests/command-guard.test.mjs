@@ -724,6 +724,9 @@ test("command guard refuses indirect routes to a destructive command (UL-002 ret
     // Other recursive deletes.
     ["find ~/work -delete", "filesystem.rm-recursive-force"],
     ["rsync -a --delete empty/ ~/work/", "filesystem.rm-recursive-force"],
+    // Code piped into an interpreter.
+    ["echo aW1wb3J0IHNodXRpbA== | base64 -d | python3", "shell.piped-program"],
+    ["printf 'x' | node -", "shell.piped-program"],
   ]);
   for (const command of [
     "\\rm -rf ~/work",
@@ -756,6 +759,15 @@ test("command guard still allows scripts, interpreters and globs that cannot hid
     "printf 'echo hi' > x.sh; cat x.sh",
     "find . -name '*.log' -print",
     "rsync -a src/ dst/",
+    "rsync -ain --delete src/ dst/",
+    "rsync -a --delete --dry-run src/ dst/",
+    "printf '{}' > data.json; python3 scripts/check.py data.json",
+    "printf '{}' > config.json; bash scripts/check.sh config.json",
+    "python3 scripts/system.py",
+    "python3 tools/query.py system",
+    "node scripts/search.js <<'EOF'\nchild_process\nEOF",
+    "cat data.json | python3 -c \"import json, sys; print(len(json.load(sys.stdin)))\"",
+    "cat data.json | python3 scripts/count.py",
     "ln -s ../shared node_modules/shared",
   ]) {
     assert.equal(ruleFor(command), "allow", `expected ${JSON.stringify(command)} to be allowed`);
