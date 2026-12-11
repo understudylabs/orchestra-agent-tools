@@ -607,6 +607,9 @@ function pagerIsPlain(value: string): boolean {
 /** Environment variables whose value is used as a pager. */
 const PAGER_ENV_VARS = new Set(["GIT_PAGER", "PAGER", "MANPAGER"]);
 
+/** How far the guard can read a word: 0 literal, 1 built at run time as one word, 2 built at run time and may split. */
+type Unresolved = 0 | 1 | 2;
+
 type ArgvResult = {
   names: Set<string>;
   runner?: string;
@@ -750,10 +753,11 @@ class Analysis {
       }
     });
     const raws = argv.map((_, i) => command.words[wordOf[i]].raw);
-    const unresolved = argv.map((value, i) => {
+    const unresolved = argv.map((value, i): Unresolved => {
       const word = command.words[wordOf[i]];
+      if (word.splits) return 2;
       // A glob only matters in an option: `-[r]f` can match a file named `-rf`.
-      return Boolean(word.dynamic || (word.glob && value.startsWith("-")));
+      return word.dynamic || (word.glob && value.startsWith("-")) ? 1 : 0;
     });
     const effective = this.argv(argv, depth, command, raws, unresolved);
     effective.names.forEach((name) => names.add(name));
@@ -828,7 +832,7 @@ class Analysis {
     depth: number,
     command?: ShellCommand,
     raws?: Array<string | undefined>,
-    unresolved?: boolean[],
+    unresolved?: Unresolved[],
   ): ArgvResult {
     const names = new Set<string>();
     let argv = [...input];
@@ -875,6 +879,8 @@ class Analysis {
       }
       if (SHELL_KEYWORDS.has(name)) {
         argv = argv.slice(1);
+        // `if X=$y cmd`: the assignment after a keyword is still a shell assignment, not a wrapper argument.
+        if (!afterWrapper) first = undefined;
         continue;
       }
       names.add(name);
@@ -882,11 +888,13 @@ class Analysis {
       // The effective argv is always a suffix of the input, so positions map back to words.
       const offset = input.length - args.length;
 
+      // xargs adds arguments read from its input, which the guard never sees.
+      if (viaXargs && !DYNAMIC_ARGS_OK.has(name)) this.add("shell.unresolved-argument");
       if (SHELLS.has(name)) {
         const info = this.shell(args, depth, command);
         // Options and the program text (a -c string or script path) must be literal: the outer shell
         // expands "$X" inside a -c string before the inner shell parses it. Words after it are the script's $1, $2, ...
-        flagUnresolved(first, info.scriptIndex === undefined ? input.length : offset + info.scriptIndex + 1);
+        flagUnresolved(first, info.positionalFrom === undefined ? input.length : offset + info.positionalFrom);
         return {
           names,
           runner: name,
@@ -896,7 +904,8 @@ class Analysis {
         };
       }
       if (name === "source" || name === ".") {
-        flagUnresolved(first, offset);
+        // The script path must be literal too; words after it are the script's $1, $2, ...
+        flagUnresolved(first, offset + 1);
         return { names, runner: name, textOnly: false, scriptWords: args.length ? [offset] : [], readsStdin: false };
       }
       if (name === "eval") {
@@ -905,6 +914,11 @@ class Analysis {
         return { names, runner: name, textOnly: false, scriptWords: args.map((_, i) => offset + i), readsStdin: false };
       }
 
+      // `command -v "$tool"` only looks the name up; it runs nothing.
+      if ((name === "command" || name === "builtin") && (args[0] === "-v" || args[0] === "-V")) {
+        flagUnresolved(first, offset + 1);
+        return { names, textOnly };
+      }
       this.currentRawArgs = raws?.slice(offset);
       const unwrapped = this.unwrap(name, args, depth, unresolved?.slice(offset));
       if (unwrapped === "stop") {
@@ -922,8 +936,6 @@ class Analysis {
       // Wrapper words must be literal: an unquoted $X can split into more options or a different program.
       flagUnresolved(first, index);
       if (this.unresolvedArguments(name, args, unresolved?.slice(offset) ?? [])) this.add("shell.unresolved-argument");
-      // xargs adds arguments read from its input, which the guard never sees.
-      if (viaXargs && !DYNAMIC_ARGS_OK.has(name)) this.add("shell.unresolved-argument");
       this.currentRawArgs = raws?.slice(offset);
       this.programRules(name, args, depth);
       if (!this.isTextOnly(name, args)) textOnly = false;
@@ -937,8 +949,9 @@ class Analysis {
    * True when a program receives an argument the guard cannot read as
    * literal text, outside the places where that is known to be harmless.
    */
-  private unresolvedArguments(name: string, args: string[], unresolved: boolean[]): boolean {
-    const end = args.indexOf("--");
+  private unresolvedArguments(name: string, args: string[], unresolved: Unresolved[]): boolean {
+    // A `--` ends the options only when it is not the value of the option before it (`rg -e -- $x`).
+    const end = args.findIndex((arg, i) => arg === "--" && (i === 0 || !args[i - 1].startsWith("-") || args[i - 1].includes("=")));
     return args.some((arg, i) => {
       if (!unresolved[i]) return false;
       if (DYNAMIC_ARGS_OK.has(name)) return false;
@@ -949,8 +962,8 @@ class Analysis {
       }
       // Operands after a literal `--` of a read-only program cannot be options.
       if (end !== -1 && i > end && this.isTextOnly(name, args)) return false;
-      // The message of `git commit -m "$(cat <<'EOF' ...)"`.
-      if (name === "git" && this.isTextOnly(name, args)) {
+      // The message of `git commit -m "$(cat <<'EOF' ...)"`, when it cannot split into more words.
+      if (name === "git" && unresolved[i] === 1 && parseGit(args).subcommand === "commit" && this.isTextOnly(name, args)) {
         const previous = args[i - 1];
         if (previous === "-m" || previous === "--message" || previous === "-F" || previous === "--file") return false;
         if (/^(?:-m|--message=)/.test(arg)) return false;
@@ -982,7 +995,7 @@ class Analysis {
    * when the wrapper's payload was handed off as a nested script. Returns
    * undefined for ordinary programs.
    */
-  private unwrap(name: string, args: string[], depth: number, unresolved?: boolean[]): string[] | "stop" | undefined {
+  private unwrap(name: string, args: string[], depth: number, unresolved?: Unresolved[]): string[] | "stop" | undefined {
     switch (name) {
       case "sudo":
       case "doas":
@@ -1155,7 +1168,11 @@ class Analysis {
    * file, or standard input. Checks the -c string, and standard input
    * (heredoc or here-string) only when the shell reads its program from it.
    */
-  private shell(args: string[], depth: number, command?: ShellCommand): { scriptIndex?: number; readsStdin: boolean } {
+  private shell(
+    args: string[],
+    depth: number,
+    command?: ShellCommand,
+  ): { scriptIndex?: number; readsStdin: boolean; positionalFrom?: number } {
     let wantsScript = false;
     let fromStdin = false;
     let scriptIndex: number | undefined;
@@ -1163,6 +1180,8 @@ class Analysis {
       const arg = args[i];
       if (arg === "--") {
         if ((wantsScript || !fromStdin) && i + 1 < args.length) scriptIndex = i + 1;
+        // `bash -s -- "$NAME"`: the program comes from standard input; the rest are its $1, $2, ...
+        else if (fromStdin) return { ...this.stdinScript(depth, command), positionalFrom: i + 1 };
         break;
       }
       if (["-o", "+o", "--rcfile", "--init-file", "-O", "+O"].includes(arg)) {
@@ -1177,13 +1196,19 @@ class Analysis {
       if (arg.startsWith("--")) continue;
       // With -c the first operand is the program, even when -s is also given.
       if (wantsScript || !fromStdin) scriptIndex = i;
+      else return { ...this.stdinScript(depth, command), positionalFrom: i };
       break;
     }
     if (wantsScript && scriptIndex !== undefined) {
       this.nestedScript(args[scriptIndex], depth + 1);
-      return { scriptIndex, readsStdin: false };
+      return { scriptIndex, readsStdin: false, positionalFrom: scriptIndex + 1 };
     }
-    if (scriptIndex !== undefined && !wantsScript) return { scriptIndex, readsStdin: false };
+    if (scriptIndex !== undefined && !wantsScript) return { scriptIndex, readsStdin: false, positionalFrom: scriptIndex + 1 };
+    return this.stdinScript(depth, command);
+  }
+
+  /** Checks the program a shell reads from a heredoc or here-string. */
+  private stdinScript(depth: number, command?: ShellCommand): { readsStdin: boolean } {
     for (const redirect of command?.redirects ?? []) {
       if (redirect.heredoc) this.nestedScript(redirect.heredoc.body, depth + 1);
       if (redirect.op === "<<<" && redirect.target) this.nestedScript(redirect.target.value, depth + 1);

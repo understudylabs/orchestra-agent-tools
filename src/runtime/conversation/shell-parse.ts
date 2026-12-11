@@ -23,6 +23,8 @@ export type ShellWord = {
    * substitution, or a brace expansion the parser does not expand.
    */
   dynamic?: boolean;
+  /** True when an expansion sits outside double quotes, so the shell may split it into several words. */
+  splits?: boolean;
   /** True when the word has an unquoted glob character (`*`, `?`, `[`). */
   glob?: boolean;
 };
@@ -290,6 +292,7 @@ class Parser {
     let value = "";
     let plain = true;
     let glob = false;
+    let splits = false;
     let unquotedBrace = false;
     this.sawExpansion = false;
     const substitutions: ShellScript[] = [];
@@ -336,7 +339,11 @@ class Parser {
         this.pos += c === "$" ? 2 : 1;
         value += this.readDoubleQuoted(substitutions);
       } else if (c === "$" || c === "`") {
+        const before: boolean = this.sawExpansion;
+        this.sawExpansion = false;
         value += this.readExpansion(substitutions);
+        if (this.sawExpansion) splits = true;
+        this.sawExpansion ||= before;
       } else {
         value += c;
         this.pos += 1;
@@ -355,6 +362,7 @@ class Parser {
     const unexpandedBrace =
       unquotedBrace && (word.braceExpansion ?? [value]).some((item) => braceGroup.test(item));
     if (this.sawExpansion || unexpandedBrace) word.dynamic = true;
+    if (splits) word.splits = true;
     if (glob) word.glob = true;
     return word;
   }

@@ -636,6 +636,14 @@ test("command guard refuses options and arguments built at run time (UL-002)", (
     ["export GIT_PAGER=\"$p\"", "shell.unresolved-argument"],
     ["d=/dev/disk2; dd if=x of=$d", "shell.unresolved-argument"],
     ["t=~/.bashrc; tee -a $t < x", "shell.unresolved-argument"],
+    // Review follow-ups: xargs into a shell, git -m that splits or is not a commit, a `--` that is an option value, sourced paths.
+    ["printf 'rm -%s ~/work' rf | xargs -d '\\n' sh -c", "shell.unresolved-argument"],
+    ["COUNT='1 --open-files-in-pager=./helper'; git grep -m $COUNT TODO", "shell.unresolved-argument"],
+    ["git commit -m $msg", "shell.unresolved-argument"],
+    ["git log --oneline -- \"$FILE\"", "shell.unresolved-argument"],
+    ["rg -e -- $x", "shell.unresolved-argument"],
+    ["source $f", "shell.unresolved-argument"],
+    [". \"$f\"", "shell.unresolved-argument"],
   ]);
   // Refused by the text rules too, since the letters are visible.
   assert.notEqual(ruleFor(`rm -{r..r}f ${W}`), "allow");
@@ -658,7 +666,10 @@ test("command guard still allows run-time values where they cannot change what r
     "export VERSION=$(cat VERSION)",
     "VERSION=$(git describe) npm run build",
     "git commit -m \"$(cat <<'EOF'\nfix: thing\nEOF\n)\"",
-    "git log --oneline -- \"$FILE\"",
+    "git log -- \"$FILE\"",
+    "if VERSION=\"$V\" npm test; then echo ok; fi",
+    "command -v \"$tool\"",
+    "bash -s -- \"$NAME\" <<'EOF'\necho \"$1\"\nEOF",
     "rg TODO -- $DIR",
     "echo x > \"$OUT\"",
     "for f in *.ts; do wc -l \"$f\"; done",
