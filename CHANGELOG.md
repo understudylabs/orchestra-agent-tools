@@ -18,6 +18,7 @@ uses semantic-ish versioning (minor = new skill or new capability, patch = fixes
 ### Fixed
 
 - The command guard refuses commands whose options or arguments are built at run time: variables and parameter expansion (`$a`, `${a:-x}`, `$1`, `$@`), command substitution, arithmetic, process substitution, `eval`/`exec`/`sh -c` of dynamic text, unexpanded brace expansion, globs in options, `xargs`, and pipes or redirects into a shell (rule `shell.unresolved-argument`). Read-only commands such as `echo`, `cat`, `ls`, `cd`, `grep` and `test` can still take variables, as can `export` assignments, positional arguments to a single-quoted `bash -c` script, and a double-quoted `git commit -m "$(...)"`. Other programs now need literal options and arguments: write `mkdir -p build`, not `mkdir -p "$DIR"` (#584).
+- The command guard also refuses indirect ways to run a destructive command: a shell or interpreter reading its program from a pipe (`... | base64 -d | sh`), running a file written earlier in the same command line, inline interpreter code that deletes trees, runs programs or decodes code (`python -c "shutil.rmtree(...)"`, `node -e "require('child_process')..."`), `alias`, `hash -p` and copies of system programs under a new name, redirect targets built at run time (`> "$OUT"`), leading globs that can match a file named like an option (`rm *`; write `rm ./*`), `find -delete`, and `rsync --delete` (#586).
 
 ### Removed
 
