@@ -139,7 +139,27 @@ Read the signal before and during a GRPO / prime-rl run — do not just wait.
   over the first ~5 steps before forecasting an ETA: healthy variance from
   step 1 predicts a gradual, noisy climb with plateaus; near-zero variance
   (most groups all-fail or all-pass) predicts flat-until-a-lucky-success — fix
-  the reward shape (denser / shaped signal) rather than waiting it out.
+  the reward shape (denser / shaped signal) or enable **online dynamic
+  sampling** rather than waiting it out.
+- **Online `DynamicSampling` replaces offline hard-mining.** Filtering out
+  zero-variance groups on the fly during GRPO over an expanded train pool
+  matches offline hard-word mining (`86.0%` peak on multi-turn Wordle,
+  2026-12) with `$0` offline mining spend, `-21%` fewer tokens per rollout,
+  and `-51%` fewer forced answers when paired with mild forced-answer decay
+  (`0.95^forced`).
+- **Zero-teacher multi-turn ladder (no SFT required).** Before spending on
+  frontier teacher traces, test a `$2` blind GEPA prompt pass (with a
+  reasoning-length penalty so `<think>` does not exhaust the turn budget)
+  followed by online `DynamicSampling` GRPO directly from the base model.
+  Measured on raw `Qwen3.5-9B` Wordle (2026-12): `$2` GEPA lifted base from
+  `25% → 57%` with zero weight updates, and online GRPO lifted it to `66.3%`
+  — beating 12k-trace teacher SFT (`63.9%`, `$86`) with zero teacher SFT.
+- **Token-budget curriculum (generous first, tighten post-RL).** Never start
+  raw-base multi-turn RL with both a tight per-turn token cap (e.g. `768`) and
+  harsh forced-answer decay (`0.85^forced`) — premature truncation causes
+  collapse. Start generous (`1024` cap, `decay=1.0`), establish the policy,
+  then apply mild brevity shaping (`0.95^forced`) post-RL to find the
+  zero-loss Pareto knee.
 - **Read smoothed reward + a periodic held-out mini-eval, not per-step
   reward.** Timeline heuristic when variance is healthy: first drift
   ~step 30–50, clear trend ~step 100, gains across epochs.
