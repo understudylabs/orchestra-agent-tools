@@ -55,7 +55,7 @@ route for compliance. For pure remote inference/routing use
   only speed up a paired target while preserving its quality. See
   [`reference.md`](reference.md).
 
-## If the Understudy desktop app is running, prefer its daemon
+## If the Orchestra desktop app is running, prefer its daemon
 
 Before spawning your own MLX server, check for the desktop app's local daemon:
 read `~/.understudy/agent-card.json` and trust its `app` block only after a

@@ -1,7 +1,7 @@
 # Moraine ClickHouse schema reference (v0.7.x, recon 2026-07-19)
 
 Local instance: `http://127.0.0.1:8123`, database `moraine`, user `default`, no password.
-Read-only rules for Understudy: SELECT/SHOW/DESCRIBE only; never write into Moraine's schema.
+Read-only rules for Orchestra: SELECT/SHOW/DESCRIBE only; never write into Moraine's schema.
 
 ## Tables
 

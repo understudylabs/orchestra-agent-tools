@@ -40,7 +40,7 @@ Node runtime in production. The prototype's 13 API routes (ClickHouse fetches +
   query-building + JSON shaping).
 - Why invoke over axum-:17790: matches the GUI's existing all-invoke pattern,
   no bearer-token plumbing in the webview, and keeps :17790 an agent surface.
-  (Agent-facing explore endpoints on :17790 come later with the Understudy MCP
+  (Agent-facing explore endpoints on :17790 come later with the Orchestra MCP
   story — same Rust helpers, two frontends.)
 
 ## Data home
