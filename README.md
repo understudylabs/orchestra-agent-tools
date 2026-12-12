@@ -2,9 +2,7 @@
 
 # Orchestra Agent Tools
 
-**Type `/orchestra:onboard` in Claude Code — or the matching onboarding
-command in your agent — and it walks your LLM app from captured traces to a
-measured, cheaper — often local — model, with evidence you can trust.**
+**Test a cheaper model on your own work before you switch.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-docs.understudylabs.com-6e56cf)](https://docs.understudylabs.com)
@@ -17,12 +15,18 @@ Works with **Claude Code** · **Cursor** · **Codex** · **Devin** (OpenCode and
 
 ---
 
-Orchestra (formerly Understudy) maintains this public, MIT-licensed skill
-library plus a thin CLI. It gives your coding agent the playbooks to evaluate
-an AI workload locally, optimize it, and route it to a better-value model —
-**local-first, with no uploads, no provider calls, and nothing spent by
-default**. The CLI and plugin are `orchestra` (`understudy` still works as a
-CLI alias, and rerunning the installer replaces the old `understudy` plugin).
+Orchestra Agent Tools is an MIT-licensed skill library and CLI for Claude Code,
+Cursor, Codex, and Devin. Turn traces you've already captured into local evals,
+then compare a candidate model or prompt against your current setup on the same
+tasks. See what passes, how long it takes, and what it costs before changing
+production traffic.
+
+You can build evals from local files without an Orchestra account. The toolkit
+does not proxy live requests. If you use Orchestra's hosted Gateway, the CLI can
+apply a routing change there after you approve it.
+
+The CLI and plugin are `orchestra` (`understudy` still works as a CLI alias, and
+rerunning the installer replaces the old `understudy` plugin).
 
 ## Get started (30 seconds)
 
@@ -146,13 +150,13 @@ plugin reload, window reload, restart, or new session after an update.
   holdout — so improvements are measured, not vibed.
 - **Optimizes the workload** — prompt optimization (GEPA/DSPy), local model
   labs, distillation, and RLM training, all runnable on your machine.
-- **Picks a route** — compare model sweeps, estimate hosted costs, then ramp a
-  percentage of traffic to a cheaper model while the rest stays on your
-  current provider.
+- **Compares candidates on the same work.** Run the same eval against your
+  baseline and candidate, check where quality regresses, and report cost and
+  latency alongside the results.
 - **Ships a conservative claim packet** — what changed, how it was measured,
   and what it saves, stated only as strongly as the evidence supports.
 
-The whole OSS loop runs locally and is skill-led:
+The evaluation workflow can run locally and is skill-led:
 
 ```mermaid
 flowchart LR
@@ -163,7 +167,7 @@ flowchart LR
     E --> F["Conservative<br/>claim packet"]
 ```
 
-Registration is not required for that loop. Hosted gateway access is available
+Registration is not required to build an eval from local files. Hosted Gateway access is available
 after `orchestra login`; browser, channel, daemon, and desktop-runtime
 commands remain outside this public CLI until intentionally extracted.
 
@@ -295,8 +299,8 @@ conservative claims.
 
 ## Going hosted (optional)
 
-Everything above runs without an account. When you want the hosted gateway,
-the first auth journey is intentionally narrow:
+Building an eval from local files does not require an account. To use the
+hosted Gateway, sign in first:
 
 ```bash
 orchestra login --email you@company.com   # emails a one-time code
