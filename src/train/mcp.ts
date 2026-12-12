@@ -1,5 +1,5 @@
 // `orchestra train mcp` — stdio MCP server wrapping Orchestra Train's /api/train/* endpoints
-// using the user-scoped WorkOS PKCE credential stored by `orchestra train login` (or train-auth.py).
+// using the user-scoped WorkOS PKCE credential stored by `orchestra train login`.
 // All stdout is MCP JSON-RPC; diagnostics go to stderr only.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -50,7 +50,7 @@ export const TRAIN_MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string", description: "Project slug (defaults to wordle-solver)." },
+        project: { type: "string", description: "Project slug (optional; the server default applies when omitted)." },
         running_only: { type: "boolean", description: "Return only currently running jobs." },
       },
     },
@@ -144,7 +144,7 @@ export const TRAIN_MCP_TOOLS = [
   },
   {
     name: "train_promote_knowledge",
-    description: "Promote a sanitized lab note to understudy-knowledge via /api/train/knowledge.",
+    description: "Promote a sanitized lab note to the team knowledge base via /api/train/knowledge.",
     inputSchema: {
       type: "object",
       required: ["payload"],
