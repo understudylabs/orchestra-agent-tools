@@ -45,7 +45,11 @@ type RuleId =
   | "shell.excessive-nesting"
   | "shell.unparsed-command"
   | "shell.unresolved-command-name"
-  | "shell.unresolved-argument";
+  | "shell.unresolved-argument"
+  | "shell.piped-program"
+  | "shell.write-then-run"
+  | "shell.command-alias"
+  | "interpreter.destructive-call";
 
 type RuleInfo = { reason: string; severity: "high" | "critical" };
 
@@ -125,7 +129,25 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "shell.unresolved-argument": {
     reason:
-      "An option or argument is built at run time (a variable, $(...), backticks, arithmetic, process substitution, brace expansion, a glob in an option, or input fed through xargs), so the guard cannot tell what the program would do. Write the options and arguments as literal text.",
+      "An option, argument, or redirect target is built at run time (a variable, $(...), backticks, arithmetic, process substitution, brace expansion, a glob that can match a file named like an option, or input fed through xargs), so the guard cannot tell what the program would do. Write the options and arguments as literal text, and put `--` before globs or start them with `./`.",
+    severity: "high",
+  },
+  "shell.piped-program": {
+    reason: "A shell reads its program from a pipe, so the guard cannot see the commands it would run.",
+    severity: "high",
+  },
+  "shell.write-then-run": {
+    reason: "This command writes a file and then runs it, so the guard cannot see the commands it would run.",
+    severity: "high",
+  },
+  "shell.command-alias": {
+    reason:
+      "This command gives a program another name (alias, hash -p, or a copy or link of a system program), so the guard could not recognise it later.",
+    severity: "high",
+  },
+  "interpreter.destructive-call": {
+    reason:
+      "Inline interpreter code (python -c, node -e, perl -e, ruby -e, ...) deletes files recursively, runs other programs, or decodes and runs code, which the guard cannot review.",
     severity: "high",
   },
 };
@@ -315,6 +337,23 @@ const DYNAMIC_ARGS_OK = new Set([
   "realpath", "cd", "grep", "egrep", "fgrep", "test", "[", "[[", ":", "read", "exit", "return", "shift", "sleep", "seq",
   "unset",
 ]);
+/** Interpreters whose inline code (-c, -e, a heredoc) the guard scans for destructive or program-running calls. */
+const INTERPRETER = /^(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|bun|deno|perl|ruby|php|osascript)$/;
+
+/** Library calls that delete trees, run programs, or decode code to run, in Python, JavaScript, Perl, Ruby and PHP. */
+const INTERPRETER_DESTRUCTIVE_CALL = new RegExp(
+  [
+    String.raw`\b(?:rmtree|rm_rf|rm_r|remove_entry(?:_secure)?|rmSync|rmdirSync|unlinkSync|removedirs|remove_dir_all)\b`,
+    String.raw`\b(?:system|popen|Popen|subprocess|child_process|execSync|execFileSync|execFile|spawnSync|spawn|exec[lv]p?e?|posix_spawn|shell_exec|passthru|proc_open|pcntl_exec)\b`,
+    String.raw`\b(?:b64decode|a85decode|b32decode|decodebytes|atob|__import__)\b|Buffer\.from\([^)]*base64|\bfromCharCode\b`,
+    String.raw`\bos\s*\.\s*(?:remove|unlink|rmdir)\b|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink)\b|\.(?:unlink|rmdir|rm)\s*\(`,
+    String.raw`\b(?:exec|eval|Function)\s*\(|%x[({\[]|\bqx\s*[({\[/]|\bIO\.popen\b|\bKernel\.`,
+  ].join("|"),
+);
+
+/** System program directories: copying or linking from them gives a program a name the guard does not know. */
+const SYSTEM_PROGRAM = /^(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/s?bin\/[^/]+$/;
+
 /** Builtins whose `NAME=value` arguments are assignments, which the shell does not split or glob. */
 const DECLARATION_BUILTINS = new Set(["export", "declare", "local", "typeset", "readonly"]);
 
@@ -607,8 +646,11 @@ function pagerIsPlain(value: string): boolean {
 /** Environment variables whose value is used as a pager. */
 const PAGER_ENV_VARS = new Set(["GIT_PAGER", "PAGER", "MANPAGER"]);
 
-/** How far the guard can read a word: 0 literal, 1 built at run time as one word, 2 built at run time and may split. */
-type Unresolved = 0 | 1 | 2;
+/**
+ * How far the guard can read a word: 0 literal, 1 built at run time as one word, 2 built at run time and may
+ * split, 3 a glob at the start of the word, which can match a file named like an option (`rm *` with a file `-rf`).
+ */
+type Unresolved = 0 | 1 | 2 | 3;
 
 type ArgvResult = {
   names: Set<string>;
@@ -632,8 +674,17 @@ class Analysis {
    */
   private cwds: GuardPath[] = [START];
 
-  /** Whether the last command checked was a shell reading its program from standard input. */
+  /** Files written earlier in the line, as resolved paths (see writeTarget). */
+  private readonly written = new Set<string>();
+
+  /** Set while checking a command whose interpreter reads its program from standard input. */
+  private interpreterReadsStdin = false;
+
+  /** Whether the last command checked was a shell or interpreter reading its program from standard input. */
   private lastReadsStdin = false;
+
+  /** The simple command whose program is being checked, when known (for its heredocs). */
+  private currentCommand: ShellCommand | undefined;
 
   /** Source text of the arguments of the program currently being checked, when known. */
   private currentRawArgs: Array<string | undefined> | undefined;
@@ -690,9 +741,11 @@ class Analysis {
       const before = this.cwds;
       const isolated = pipeline.commands.length > 1;
       let upstreamUnresolved = false;
-      const pipelineNames = pipeline.commands.map((command) => {
+      const pipelineNames = pipeline.commands.map((command, stage) => {
         const stageNames = this.command(command, depth, topLevel);
         if (isolated) this.cwds = before;
+        // `... | base64 -d | sh`: the program comes from the previous stage, which the guard cannot read.
+        if (stage > 0 && this.lastReadsStdin) this.add("shell.piped-program");
         // A shell that reads its program from a pipe fed with run-time text, as in `echo rm -$a ~ | sh`.
         if (upstreamUnresolved && this.lastReadsStdin) this.add("shell.unresolved-argument");
         if (command.words.some((word) => word.dynamic)) upstreamUnresolved = true;
@@ -722,6 +775,7 @@ class Analysis {
   private command(command: ShellCommand, depth: number, topLevel: boolean): Set<string> {
     const names = new Set<string>();
     this.lastReadsStdin = false;
+    this.interpreterReadsStdin = false;
     const wordFetches: boolean[] = [];
     for (const word of command.words) {
       let fetches = false;
@@ -757,7 +811,8 @@ class Analysis {
       const word = command.words[wordOf[i]];
       if (word.splits) return 2;
       // A glob only matters in an option: `-[r]f` can match a file named `-rf`.
-      return word.dynamic || (word.glob && value.startsWith("-")) ? 1 : 0;
+      if (word.dynamic || (word.glob && value.startsWith("-"))) return 1;
+      return word.glob && /^[*?[]/.test(word.raw) ? 3 : 0;
     });
     const effective = this.argv(argv, depth, command, raws, unresolved);
     effective.names.forEach((name) => names.add(name));
@@ -771,7 +826,7 @@ class Analysis {
     if (effective.readsStdin && command.redirects.some((redirect) => /^</.test(redirect.op) && redirect.target?.dynamic)) {
       this.add("shell.unresolved-argument");
     }
-    this.lastReadsStdin = Boolean(effective.readsStdin);
+    this.lastReadsStdin = Boolean(effective.readsStdin) || this.interpreterReadsStdin;
 
     if (!effective.textOnly) this.allTextOnly = false;
     else if (topLevel) {
@@ -801,12 +856,25 @@ class Analysis {
     if (/&/.test(redirect.op) && /^(?:\d+-?|-)$/.test(target)) return;
     if (/^[<>]\(/.test(target)) return;
     if (target.startsWith("/dev/") && !SAFE_DEVICE.test(target)) this.add("storage.raw-device-write");
+    // `> "$OUT"` can name any file. `$HOME/...` is resolved like `~`, and `$(mktemp)` is a new temporary file.
+    if (redirect.target?.dynamic && !/^(?:\$HOME|\$\{HOME\})\/[^$`]*$|^\$\(mktemp(?: [^$`()]*)?\)$/.test(target)) {
+      this.add("shell.unresolved-argument");
+    }
     this.writeTarget(target);
   }
 
   /** Records a write to a file at `target`, a word after quote removal. */
   private writeTarget(target: string): void {
     if (this.cwds.some((cwd) => isSensitivePath(resolvePath(target, cwd)))) this.add("filesystem.sensitive-path-write");
+    for (const cwd of this.cwds) this.written.add(resolvePath(target, cwd).join("/").toLowerCase());
+  }
+
+  /** Flags running a program or script that an earlier command in the line wrote. */
+  private runsWritten(path: string | undefined): void {
+    if (path === undefined || path.startsWith("-")) return;
+    if (this.cwds.some((cwd) => this.written.has(resolvePath(path, cwd).join("/").toLowerCase()))) {
+      this.add("shell.write-then-run");
+    }
   }
 
   /** Follows `cd`, so later relative paths also resolve against the new directory. */
@@ -887,11 +955,17 @@ class Analysis {
       const args = argv.slice(1);
       // The effective argv is always a suffix of the input, so positions map back to words.
       const offset = input.length - args.length;
+      if (argv[0].includes("/")) this.runsWritten(argv[0]);
 
       // xargs adds arguments read from its input, which the guard never sees.
       if (viaXargs && !DYNAMIC_ARGS_OK.has(name)) this.add("shell.unresolved-argument");
       if (SHELLS.has(name)) {
         const info = this.shell(args, depth, command);
+        // The script file a shell runs, or reads from `< FILE`; later words are its data.
+        if (info.scriptFile !== undefined) this.runsWritten(args[info.scriptFile]);
+        if (info.readsStdin) {
+          for (const redirect of command?.redirects ?? []) if (redirect.op === "<") this.runsWritten(redirect.target?.value);
+        }
         // Options and the program text (a -c string or script path) must be literal: the outer shell
         // expands "$X" inside a -c string before the inner shell parses it. Words after it are the script's $1, $2, ...
         flagUnresolved(first, info.positionalFrom === undefined ? input.length : offset + info.positionalFrom);
@@ -906,6 +980,7 @@ class Analysis {
       if (name === "source" || name === ".") {
         // The script path must be literal too; words after it are the script's $1, $2, ...
         flagUnresolved(first, offset + 1);
+        this.runsWritten(args[0]);
         return { names, runner: name, textOnly: false, scriptWords: args.length ? [offset] : [], readsStdin: false };
       }
       if (name === "eval") {
@@ -937,6 +1012,7 @@ class Analysis {
       flagUnresolved(first, index);
       if (this.unresolvedArguments(name, args, unresolved?.slice(offset) ?? [])) this.add("shell.unresolved-argument");
       this.currentRawArgs = raws?.slice(offset);
+      this.currentCommand = command;
       this.programRules(name, args, depth);
       if (!this.isTextOnly(name, args)) textOnly = false;
       return { names, runner: name, runnerIndex: index, textOnly };
@@ -955,6 +1031,8 @@ class Analysis {
     return args.some((arg, i) => {
       if (!unresolved[i]) return false;
       if (DYNAMIC_ARGS_OK.has(name)) return false;
+      // A glob after a literal `--` can only match operands.
+      if (unresolved[i] === 3 && end !== -1 && i > end) return false;
       // Assignments to declaration builtins, other than ones that hold a command line.
       if (DECLARATION_BUILTINS.has(name) && isAssignment(arg)) {
         const variable = arg.slice(0, arg.indexOf("=")).replace(/\+$/, "");
@@ -1172,7 +1250,7 @@ class Analysis {
     args: string[],
     depth: number,
     command?: ShellCommand,
-  ): { scriptIndex?: number; readsStdin: boolean; positionalFrom?: number } {
+  ): { scriptIndex?: number; scriptFile?: number; readsStdin: boolean; positionalFrom?: number } {
     let wantsScript = false;
     let fromStdin = false;
     let scriptIndex: number | undefined;
@@ -1203,7 +1281,9 @@ class Analysis {
       this.nestedScript(args[scriptIndex], depth + 1);
       return { scriptIndex, readsStdin: false, positionalFrom: scriptIndex + 1 };
     }
-    if (scriptIndex !== undefined && !wantsScript) return { scriptIndex, readsStdin: false, positionalFrom: scriptIndex + 1 };
+    if (scriptIndex !== undefined && !wantsScript) {
+      return { scriptIndex, scriptFile: scriptIndex, readsStdin: false, positionalFrom: scriptIndex + 1 };
+    }
     return this.stdinScript(depth, command);
   }
 
@@ -1236,6 +1316,25 @@ class Analysis {
         }
         return;
       }
+      case "find":
+        if (args.includes("-delete")) this.add("filesystem.rm-recursive-force");
+        return;
+      case "rsync":
+        // A dry run (`-n`, `--dry-run`) only lists what it would delete.
+        if (
+          options.some((option) => /^--(?:delete|remove-source-files)/.test(option)) &&
+          !has("--dry-run") &&
+          !shortCluster(options, "n")
+        ) {
+          this.add("filesystem.rm-recursive-force");
+        }
+        return;
+      case "alias":
+        if (args.some((arg) => arg.includes("="))) this.add("shell.command-alias");
+        return;
+      case "hash":
+        if (options.some((option) => /^-[A-Za-z]*p/.test(option))) this.add("shell.command-alias");
+        return;
       case "dd":
         if (args.some((arg) => /^of=\/dev\//i.test(arg) && !SAFE_DEVICE.test(arg.slice(3)))) {
           this.add("storage.raw-device-write");
@@ -1261,6 +1360,8 @@ class Analysis {
         }
         // A link to a sensitive file lets a later write reach it.
         if (name === "ln") for (const source of sources) this.writeTarget(source);
+        // `ln -s /bin/rm r; ./r -rf ~`: a system program under a name the guard does not know.
+        if (sources.some((source) => SYSTEM_PROGRAM.test(source))) this.add("shell.command-alias");
         return;
       }
       case "cd":
@@ -1363,6 +1464,21 @@ class Analysis {
         return;
       default:
         if (/^mkfs(?:\..+)?$/.test(name)) this.add("storage.raw-device-write");
+        if (INTERPRETER.test(name)) {
+          const program = interpreterProgram(name, args);
+          if (program.scriptFile !== undefined) this.runsWritten(args[program.scriptFile]);
+          // The program text: inline code, or a heredoc or here-string when it reads its program from stdin.
+          const text = [...program.code];
+          if (program.stdinProgram) {
+            this.interpreterReadsStdin = true;
+            for (const redirect of this.currentCommand?.redirects ?? []) {
+              if (redirect.heredoc) text.push(redirect.heredoc.body);
+              else if (redirect.op === "<<<" && redirect.target) text.push(redirect.target.value);
+              else if (redirect.op === "<") this.runsWritten(redirect.target?.value);
+            }
+          }
+          if (INTERPRETER_DESTRUCTIVE_CALL.test(text.join("\n"))) this.add("interpreter.destructive-call");
+        }
     }
   }
 
@@ -1492,6 +1608,68 @@ function operandsAfterValues(args: string[], takesValue: Set<string>): string[] 
     operands.push(arg);
   }
   return operands;
+}
+
+/** Options that take a value, per interpreter, so the value is not read as the script file. */
+const INTERPRETER_VALUE_OPTIONS: Array<[RegExp, Set<string>]> = [
+  [/^python|^pypy/, new Set(["-W", "-X", "-Q"])],
+  [/^(?:node|nodejs|bun)$/, new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--input-type", "--env-file"])],
+  [/^perl$/, new Set(["-I", "-x"])],
+  [/^ruby$/, new Set(["-r", "-I", "-C", "-E", "--encoding"])],
+  [/^php$/, new Set(["-d", "-c", "-z"])],
+];
+
+/**
+ * Finds what an interpreter runs: inline code (-c, -e, -r, --eval), a script
+ * file (the first operand, whose later words are its data), or a program read
+ * from standard input (no script, or `-`).
+ */
+function interpreterProgram(name: string, args: string[]): { code: string[]; scriptFile?: number; stdinProgram: boolean } {
+  const code: string[] = [];
+  const takesValue = INTERPRETER_VALUE_OPTIONS.find(([pattern]) => pattern.test(name))?.[1] ?? new Set<string>();
+  const isCode = (arg: string): boolean => {
+    if (/^python|^pypy/.test(name)) return /^-[A-Za-z]*c$/.test(arg);
+    if (name === "perl") return /^-[A-Za-z]*[eE]$/.test(arg);
+    if (name === "ruby") return /^-[A-Za-z]*e$/.test(arg);
+    if (name === "php") return arg === "-r";
+    if (name === "osascript") return arg === "-e";
+    return ["-e", "--eval", "-p", "--print"].includes(arg);
+  };
+  // `deno eval CODE`; `deno run FILE` runs a file.
+  if (name === "deno") {
+    const at = args.indexOf("eval");
+    return at === -1 ? { code, stdinProgram: false } : { code: args.slice(at + 1), stdinProgram: false };
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (isCode(arg)) {
+      if (args[i + 1] !== undefined) code.push(args[i + 1]);
+      i += 1;
+      continue;
+    }
+    const eq = /^(--(?:eval|print))=(.*)$/s.exec(arg);
+    if (eq) {
+      code.push(eq[2]);
+      continue;
+    }
+    // perl -MFile::Path=rmtree imports a function into the inline code.
+    if (name === "perl" && /^-[Mm]/.test(arg)) {
+      code.push(arg);
+      continue;
+    }
+    if (/^python|^pypy/.test(name) && arg === "-m") return { code, stdinProgram: false };
+    if (arg === "--") {
+      return code.length || args[i + 1] === undefined ? { code, stdinProgram: !code.length } : { code, scriptFile: i + 1, stdinProgram: false };
+    }
+    if (arg === "-") return { code, stdinProgram: !code.length };
+    if (takesValue.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    return code.length ? { code, stdinProgram: false } : { code, scriptFile: i, stdinProgram: false };
+  }
+  return { code, stdinProgram: !code.length };
 }
 
 function parseFailureRule(error: unknown): RuleId {
