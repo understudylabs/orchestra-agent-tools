@@ -48,7 +48,8 @@ Dense-biased post-training methods differ by *where the bias points* and *how co
 | **B** | baseline, no train | — | the floor |
 | **S** | rejection-sampling SFT (STaR) | toward student's own passes | shifts curve up, same ceiling |
 | **O** | off-policy distillation | toward a **same-family** teacher's completions | recipe-matched = cheap signal |
-| **P** | pedagogical / OPSD-style | toward teacher, **surprisal-gated** | down-weights unlearnable tokens |
+| **P** | pedagogical / OPSD-style | toward teacher, **surprisal-gated** | down-weights unlearnable tokens (deductive tasks only) |
+| **G** | Fisher-masked donor grafting | merge donor SFT delta into an **RL checkpoint** | protects top ~1% RL-critical weights ($\rho=0.01$); avoids post-RL SFT washout |
 
 Arm **P** has a full playbook — finding trajectories that are both *correct and
 learnable* from privileged context (answer keys, execution feedback, verifier
@@ -90,6 +91,17 @@ on-policy state coverage (no exposure-bias gap). Arms O/P here train on teacher 
 - **Reward form:** additive `R + λ·G_spike` is an anti-stall scaffold for *binary* R; on a
   partial-credit env prefer the **product** `partial_credit · G_spike` (keeps the
   correct-AND-learnable conjunction).
+- **Post-RL direct SFT causes catastrophic washout (-21 to -40pp).** Never run
+  plain SFT or rejection-sampled SFT directly on top of an RL-trained
+  checkpoint: cross-entropy updates overwrite the sparse RL-critical weights
+  that hold multi-turn exploration and recovery behavior. To distill new traces
+  into an RL checkpoint, use **Arm G (Fisher-masked donor grafting)**: train a
+  donor SFT adapter from the *base* model, estimate diagonal Fisher information
+  on the RL checkpoint, mask out the top $\rho \approx 0.01$ (~1%) RL-critical
+  weights, and merge the masked donor delta at $\lambda \in [0.2, 0.8]$.
+  Measured on multi-turn Wordle (2026-12): direct SFT on a `68.7%` 1.7B RL
+  checkpoint collapsed to `30.3–46.0%`, while Fisher-masked grafting
+  ($\rho=0.01$) lifted it to `72.0%` (`648/900` 3× verified, `+3.3pp`).
 - **Overfit-collapse** on small data is real (dev 1.0→0.0). Use lr ~5e-5 and rely on the learning
   curve, not the endpoint.
 - **Orchestration:** smoke budget must exceed arm guards; per-row try/except in data-gen (one

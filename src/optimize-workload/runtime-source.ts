@@ -2988,13 +2988,37 @@ def round_log_dir(log_dir: Path, round_index: int) -> Path:
     return log_dir if round_index == 1 else log_dir / f"round-{round_index}"
 
 
+_THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>.*?</think>\s*", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_THINK_RE = re.compile(r"^\s*<think\b[^>]*>.*$", re.IGNORECASE | re.DOTALL)
+_THINKING_PREAMBLE_RE = re.compile(
+    r"^\s*Thinking Process:\s*\n(?:.*?\n\n)+(?=\S)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def sanitize_reflection_text(text: str) -> str:
+    """Strip leaked reasoning blocks from thinking-model reflectors (e.g. <think>...</think> or 'Thinking Process:')."""
+    if not text:
+        return text
+    cleaned = _THINK_BLOCK_RE.sub("", text)
+    if re.match(r"^\s*<think\b", cleaned, re.IGNORECASE):
+        cleaned = _UNCLOSED_THINK_RE.sub("", cleaned)
+    if cleaned.lstrip().lower().startswith("thinking process:"):
+        stripped = _THINKING_PREAMBLE_RE.sub("", cleaned, count=1)
+        if stripped.strip():
+            cleaned = stripped
+    return cleaned.strip()
+
+
 def predictor_instructions(program: Any) -> dict[str, str]:
     """Return each predictor's current instruction text, keyed by predictor name."""
     named = getattr(program, "named_predictors", None)
     if not callable(named):
         return {}
     return {
-        str(name): str(getattr(getattr(predictor, "signature", None), "instructions", ""))
+        str(name): sanitize_reflection_text(
+            str(getattr(getattr(predictor, "signature", None), "instructions", ""))
+        )
         for name, predictor in named()
     }
 
