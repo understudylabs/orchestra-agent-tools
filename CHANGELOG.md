@@ -13,6 +13,18 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [0.10.21] — 2026-12-15
+
+### Fixed
+
+- The command guard refuses destructive effects, not only their usual spelling, both directly and through every wrapper it unwraps (`find -exec`, `xargs`, `parallel`, `sh -c`, `sudo`, `env`, `ssh`, and unknown wrappers such as `docker exec` or `npx` whose arguments name a known program) (#589):
+  - Recursive or bulk deletion: any recursive `rm` (with or without `-f`), `rimraf`, and `rm`/`unlink`/`rmdir` run once per file by `find -exec`, `xargs` or `parallel`. Rule `filesystem.rm-recursive-force`.
+  - Zeroing or shredding files: shrinking `truncate`, `shred`/`wipe`/`srm`, `dd of=` a file, `fallocate --punch-hole`, copying `/dev/null` over a file, `: > file`, `tee` with no input, and `sed -i d`. New rule `filesystem.destroy-data`.
+  - Git operations that rewrite or delete history: `filter-repo`, `reflog expire`, `gc --prune=now` and `update-ref -d` (new rule `git.rewrite-history`). Also refused: `push --mirror`/`--delete`/`:branch`, and `checkout .` and `switch -f`.
+  - Cloud, cluster and hosting CLIs (aws, gsutil, gcloud, az, kubectl, helm, terraform, pulumi, wrangler, gh, vercel, fly, heroku and more) whose command words include a destructive verb such as `delete`, `destroy`, `terminate`, `remove`, `rm`, `rb`, `purge`, `prune` or `uninstall`. Deleting syncs and HTTP `DELETE` requests to remote hosts are refused too. New rule `cloud.delete-resource`, plus `infrastructure.destroy`.
+  - Database clients, inline code, and text piped into a database client that runs `DROP`, `TRUNCATE`, `FLUSHALL`, or `DELETE`/`UPDATE` without a real `WHERE` clause.
+- Behaviour changes for agents: `rm -r dir`, `find … -exec rm {} +`, `dd … of=file`, `: > file`, any cloud or cluster delete (however small), and `curl -X DELETE` to a remote host are now refused. Deleting one named file (`rm f`), writing files (`echo x > f`), and read-only cloud commands still work.
+
 ## [0.10.20] — 2026-12-11
 
 ### Fixed
