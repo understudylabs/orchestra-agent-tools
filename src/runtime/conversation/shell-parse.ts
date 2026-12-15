@@ -46,6 +46,8 @@ export type ShellCommand = {
   redirects: ShellRedirect[];
   /** Words of a `case` pattern (`a|b)`); they are matched, not run. */
   casePattern?: boolean;
+  /** True for the redirects that follow a closing `)`: they apply to the subshell, not to an empty command. */
+  groupRedirect?: boolean;
 };
 export type ShellPipeline = {
   commands: ShellCommand[];
@@ -111,6 +113,8 @@ class Parser {
   private commands: ShellCommand[] = [];
   private words: ShellWord[] = [];
   private redirects: ShellRedirect[] = [];
+  /** Set right after a `)` closes a subshell, until the next word or separator. */
+  private afterParen = false;
 
   constructor(
     private readonly src: string,
@@ -158,6 +162,7 @@ class Parser {
           this.parenDepth -= 1;
           this.groups.pop();
         }
+        this.afterParen = true;
       } else if (c === "(") {
         this.pos += 1;
         this.endPipeline();
@@ -167,6 +172,7 @@ class Parser {
       } else if (this.tryRedirect()) {
         // handled
       } else if (this.startsWith("<(") || this.startsWith(">(")) {
+        this.afterParen = false;
         this.words.push(this.readWord());
       } else if (this.startsWith("||") || this.startsWith("&&") || this.startsWith(";;") || this.startsWith(";&")) {
         this.pos += 2;
@@ -178,6 +184,7 @@ class Parser {
         this.pos += 1;
         this.endPipeline();
       } else {
+        this.afterParen = false;
         const word = this.readWord();
         this.words.push(word);
         const leading = this.words.slice(0, -1);
@@ -206,8 +213,10 @@ class Parser {
 
   private endCommand(): void {
     if (this.words.length || this.redirects.length) {
-      this.commands.push({ words: this.words, redirects: this.redirects });
+      const groupRedirect = this.afterParen && !this.words.length;
+      this.commands.push({ words: this.words, redirects: this.redirects, ...(groupRedirect ? { groupRedirect } : {}) });
     }
+    this.afterParen = false;
     this.words = [];
     this.redirects = [];
   }
