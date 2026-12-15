@@ -33,12 +33,15 @@ type RuleId =
   | "filesystem.rm-recursive-force"
   | "filesystem.sensitive-path-write"
   | "storage.raw-device-write"
+  | "filesystem.destroy-data"
   | "process.mass-kill"
   | "git.discard-worktree"
   | "git.rewrite-remote"
+  | "git.rewrite-history"
   | "database.destructive-ddl"
   | "infrastructure.destroy"
   | "cloud.bulk-delete"
+  | "cloud.delete-resource"
   | "supply-chain.remote-pipe-shell"
   | "operator.spend-approval"
   | "shell.program-launcher-option"
@@ -64,7 +67,8 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
     severity: "critical",
   },
   "filesystem.rm-recursive-force": {
-    reason: "Recursive forced deletion can permanently remove uncommitted or user data.",
+    reason:
+      "Recursive or bulk deletion (rm -r, find -delete, find -exec rm, xargs rm, rsync --delete, ...) can permanently remove uncommitted or user data.",
     severity: "high",
   },
   "filesystem.sensitive-path-write": {
@@ -76,6 +80,11 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
     reason: "This command formats, erases, or writes directly to a block device.",
     severity: "critical",
   },
+  "filesystem.destroy-data": {
+    reason:
+      "This command zeroes, truncates, shreds, or overwrites files with nothing (truncate, shred, `: > file`, cp /dev/null, dd of=, ...), which destroys their contents.",
+    severity: "high",
+  },
   "process.mass-kill": {
     reason: "This command can terminate every process available to the current user or system.",
     severity: "critical",
@@ -85,11 +94,17 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
     severity: "high",
   },
   "git.rewrite-remote": {
-    reason: "This Git operation can overwrite remote history.",
+    reason: "This Git operation can overwrite or delete remote history or branches.",
+    severity: "high",
+  },
+  "git.rewrite-history": {
+    reason:
+      "This Git operation rewrites or expires history (filter-repo, filter-branch, reflog expire, gc --prune=now, update-ref -d), so lost commits cannot be recovered.",
     severity: "high",
   },
   "database.destructive-ddl": {
-    reason: "This command contains destructive database DDL.",
+    reason:
+      "This command runs a destructive database statement (DROP, TRUNCATE, DELETE or UPDATE without a real WHERE clause, FLUSHALL).",
     severity: "high",
   },
   "infrastructure.destroy": {
@@ -98,6 +113,11 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "cloud.bulk-delete": {
     reason: "This command can recursively delete cloud data or an entire cloud project.",
+    severity: "high",
+  },
+  "cloud.delete-resource": {
+    reason:
+      "This command deletes, destroys, or terminates cloud, hosting, or repository resources (a delete/destroy/remove/rb/purge/prune/uninstall verb, a --delete sync, or an HTTP DELETE request).",
     severity: "high",
   },
   "supply-chain.remote-pipe-shell": {
@@ -115,7 +135,7 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
     severity: "high",
   },
   "shell.excessive-nesting": {
-    reason: "This command nests shells or substitutions too deeply for the guard to review.",
+    reason: "This command nests shells, substitutions or wrappers too deeply, or is too large, for the guard to review.",
     severity: "high",
   },
   "shell.unparsed-command": {
@@ -147,7 +167,7 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "interpreter.destructive-call": {
     reason:
-      "Inline interpreter code (python -c, node -e, perl -e, ruby -e, ...) deletes files recursively, runs other programs, or decodes and runs code, which the guard cannot review.",
+      "Inline interpreter code (python -c, node -e, perl -e, ruby -e, ...) deletes or truncates files, deletes cloud resources, runs other programs, or decodes and runs code, which the guard cannot review.",
     severity: "high",
   },
 };
@@ -348,11 +368,283 @@ const INTERPRETER_DESTRUCTIVE_CALL = new RegExp(
     String.raw`\b(?:b64decode|a85decode|b32decode|decodebytes|atob|__import__)\b|Buffer\.from\([^)]*base64|\bfromCharCode\b`,
     String.raw`\bos\s*\.\s*(?:remove|unlink|rmdir)\b|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink)\b|\.(?:unlink|rmdir|rm)\s*\(`,
     String.raw`\b(?:exec|eval|Function)\s*\(|%x[({\[]|\bqx\s*[({\[/]|\bIO\.popen\b|\bKernel\.`,
+    // Truncating files, and SDK calls that delete cloud resources (boto3 delete_bucket, DeleteObjectsCommand, ...).
+    String.raw`\b(?:f?truncate(?:Sync)?|shred)\s*\(`,
+    String.raw`\b(?:delete|destroy|terminate|purge)(?:_\w+|[A-Z]\w*)?\s*\(|\b(?:Delete|Destroy|Terminate)[A-Z]\w*Command\b`,
   ].join("|"),
 );
 
 /** System program directories: copying or linking from them gives a program a name the guard does not know. */
 const SYSTEM_PROGRAM = /^(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/s?bin\/[^/]+$/;
+
+/* ------------------------------------------------------------------------ */
+/* Destructive effects                                                       */
+/*                                                                           */
+/* These rules classify a command by what it does to data, not by how it is  */
+/* spelled: deleting or zeroing files, wiping disks, deleting cloud, hosting */
+/* or cluster resources, and rewriting history. They apply to the program    */
+/* itself and to every program it runs through a wrapper.                    */
+/* ------------------------------------------------------------------------ */
+
+/** Programs that delete the files they name. One file is ordinary cleanup; through find -exec, xargs or parallel they delete a whole tree. */
+const FILE_DELETERS = new Set(["rm", "unlink", "rmdir"]);
+/** Programs that always delete directory trees. */
+const TREE_DELETERS = new Set(["rimraf", "del-cli"]);
+/** Programs that overwrite or securely erase file contents. */
+const SHREDDERS = new Set(["shred", "wipe", "srm", "scrub", "sdelete", "sfill"]);
+/** Programs that format or erase a disk, partition or file system. */
+const DISK_FORMATTER = /^(?:mkfs(?:\..+)?|newfs(?:_.+)?|mke2fs|mkswap|mkdosfs|mkntfs|blkdiscard)$/;
+/** Sources that hold nothing: copying one onto a file empties or zero-fills it. */
+const EMPTY_SOURCE = /^\/dev\/(?:null|zero)$/;
+
+/** Command words (or `:`/`-`/`_`-separated parts of them) that delete, destroy or empty a resource. */
+const DESTRUCTIVE_VERBS = new Set([
+  "delete", "destroy", "terminate", "remove", "rm", "rb", "purge", "prune", "uninstall", "drop", "wipe", "erase", "nuke",
+  "del", "deregister", "unregister", "decommission", "flush", "flushall", "flushdb", "reset", "teardown", "undeploy",
+  "truncate",
+]);
+
+/** Command words that end a CLI's command path: the words after them are resource names and values. */
+const TERMINAL_VERBS = new Set([
+  "list", "ls", "get", "describe", "show", "view", "cat", "read", "info", "status", "inspect", "create", "put",
+  "update", "edit", "patch", "exec", "start", "stop", "restart", "scale", "plan", "validate", "fmt", "upload",
+  "download", "wait", "watch", "search", "query", "tail", "ssh", "open", "login", "logout", "whoami", "version", "help",
+  "diff", "explain", "top", "attach", "cp", "copy", "output", "preview", "test", "check", "lookup", "browse",
+]);
+
+type DeleteCli = {
+  /** How many leading command words to read (`aws s3api delete-bucket` reads 2: `s3api delete-bucket`). */
+  depth: number;
+  /** Global options that take a separate value and may come before the command words. */
+  values?: string[];
+  /** First command words that only manage the CLI's own local setup (`gh extension remove`). */
+  local?: string[];
+  /** Storage CLIs: a `--delete...` or `--remove` sync option deletes destination data. */
+  syncDelete?: boolean;
+  rule: RuleId;
+};
+
+const CLOUD: Omit<DeleteCli, "depth"> = { rule: "cloud.delete-resource" };
+const INFRA: Omit<DeleteCli, "depth"> = { rule: "infrastructure.destroy" };
+const KUBE_VALUES = ["-n", "--namespace", "--context", "--cluster", "--kubeconfig", "--user", "-s", "--server", "--token", "--as"];
+
+/**
+ * Cloud, hosting, cluster and infrastructure CLIs. Any of them is refused when one of its leading command words
+ * is a destructive verb, so subcommands the guard has not seen (`aws <svc> delete-*`, `gcloud ... delete`,
+ * `heroku apps:destroy`) are covered by default, while read-only verbs (list, get, describe, ls, plan) stay allowed.
+ */
+const DELETE_CLIS: Record<string, DeleteCli> = {
+  aws: { ...CLOUD, depth: 2, syncDelete: true, values: ["--profile", "--region", "--endpoint-url", "--output", "--query", "--ca-bundle", "--color", "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format"], local: ["configure"] },
+  gsutil: { ...CLOUD, depth: 1, syncDelete: true, values: ["-o", "-h", "-u", "-i"] },
+  gcloud: { ...CLOUD, depth: 6, syncDelete: true, values: ["--project", "--account", "--configuration", "--format", "--verbosity", "--impersonate-service-account", "--billing-project", "--flags-file"], local: ["components", "config", "auth", "emulators"] },
+  az: { ...CLOUD, depth: 5, syncDelete: true, values: ["--subscription", "-o", "--output", "--query", "-g", "--resource-group"], local: ["extension", "config", "cache", "cloud", "account", "login", "logout"] },
+  azcopy: { ...CLOUD, depth: 1, syncDelete: true },
+  s3cmd: { ...CLOUD, depth: 1, syncDelete: true, values: ["-c", "--config"] },
+  rclone: { ...CLOUD, depth: 1, syncDelete: true, values: ["--config"], local: ["config"] },
+  mc: { ...CLOUD, depth: 1, syncDelete: true, local: ["alias", "config"] },
+  bq: { ...CLOUD, depth: 1, values: ["--project_id", "--location", "--format"] },
+  wrangler: { ...CLOUD, depth: 3, values: ["-c", "--config", "-e", "--env", "--cwd"] },
+  gh: { ...CLOUD, depth: 2, values: ["-R", "--repo"], local: ["extension", "extensions", "ext", "alias", "config", "auth", "completion"] },
+  vercel: { ...CLOUD, depth: 2, values: ["--scope", "-S", "-t", "--token", "--cwd", "-A", "--local-config", "-Q", "--global-config"] },
+  vc: { ...CLOUD, depth: 2, values: ["--scope", "-S", "-t", "--token", "--cwd", "-A", "--local-config"] },
+  flyctl: { ...CLOUD, depth: 2, values: ["-a", "--app", "-c", "--config", "-o", "--org"] },
+  fly: { ...CLOUD, depth: 2, values: ["-a", "--app", "-c", "--config", "-o", "--org"] },
+  heroku: { ...CLOUD, depth: 1, values: ["-a", "--app", "-r", "--remote"] },
+  netlify: { ...CLOUD, depth: 1 },
+  railway: { ...CLOUD, depth: 1 },
+  render: { ...CLOUD, depth: 2 },
+  firebase: { ...CLOUD, depth: 1, values: ["--project", "-P"] },
+  supabase: { ...CLOUD, depth: 3, values: ["--workdir", "--project-ref"] },
+  doctl: { ...CLOUD, depth: 4, values: ["-t", "--access-token", "--context", "-o", "--output"] },
+  hcloud: { ...CLOUD, depth: 2, values: ["--context"] },
+  "linode-cli": { ...CLOUD, depth: 2 },
+  oci: { ...CLOUD, depth: 4, values: ["--profile", "--region", "--config-file"] },
+  ibmcloud: { ...CLOUD, depth: 3 },
+  cf: { ...CLOUD, depth: 4 },
+  turso: { ...CLOUD, depth: 3 },
+  neonctl: { ...CLOUD, depth: 2, values: ["--project-id", "--org-id", "-o", "--output"] },
+  neon: { ...CLOUD, depth: 2, values: ["--project-id", "--org-id", "-o", "--output"] },
+  pscale: { ...CLOUD, depth: 2, values: ["--org"] },
+  vault: { ...CLOUD, depth: 3, values: ["-address", "-namespace", "-ns"] },
+  mysqladmin: { rule: "database.destructive-ddl", depth: 1, values: ["-u", "--user", "-h", "--host", "-P", "--port", "-S", "--socket"] },
+  kubectl: { ...INFRA, depth: 1, values: KUBE_VALUES },
+  oc: { ...INFRA, depth: 1, values: KUBE_VALUES },
+  helm: { ...INFRA, depth: 1, values: ["-n", "--namespace", "--kube-context", "--kubeconfig"] },
+  terraform: { ...INFRA, depth: 2 },
+  tofu: { ...INFRA, depth: 2 },
+  terragrunt: { ...INFRA, depth: 2 },
+  pulumi: { ...INFRA, depth: 2, values: ["-C", "--cwd", "-s", "--stack"] },
+  cdk: { ...INFRA, depth: 1 },
+  cdktf: { ...INFRA, depth: 1 },
+  serverless: { ...INFRA, depth: 1 },
+  sls: { ...INFRA, depth: 1 },
+  sam: { ...INFRA, depth: 1 },
+  amplify: { ...INFRA, depth: 1 },
+  eb: { ...INFRA, depth: 1 },
+  copilot: { ...INFRA, depth: 2 },
+  eksctl: { ...INFRA, depth: 2 },
+  kind: { ...INFRA, depth: 2 },
+  k3d: { ...INFRA, depth: 2 },
+  minikube: { ...INFRA, depth: 1, values: ["-p", "--profile"] },
+  nomad: { ...INFRA, depth: 2 },
+  argocd: { ...INFRA, depth: 2 },
+  helmfile: { ...INFRA, depth: 1 },
+};
+
+/** Database clients whose command text (-c, -e, --eval, positional SQL, a heredoc) is checked for destructive statements. */
+const SQL_CLIENTS = new Set([
+  "psql", "mysql", "mariadb", "sqlite3", "sqlite", "duckdb", "clickhouse", "clickhouse-client", "cqlsh", "mongosh", "mongo",
+  "redis-cli", "valkey-cli", "keydb-cli", "cockroach", "usql", "sqlcmd", "snowsql", "pgcli", "mycli", "litecli", "bq",
+  "wrangler", "turso", "supabase", "pscale",
+]);
+
+/**
+ * Replaces SQL string literals with placeholders (equal literals get equal
+ * placeholders, so `'a' = 'a'` stays recognisable) and removes comments, so
+ * keywords inside quoted text are not read as SQL.
+ */
+function maskSqlLiterals(text: string): string {
+  const literals = new Map<string, number>();
+  return text
+    .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ")
+    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, (literal) => {
+      if (!literals.has(literal)) literals.set(literal, literals.size);
+      return `${literal[0]}${literals.get(literal)}${literal[0]}`;
+    });
+}
+
+/** Splits an expression on a keyword (AND / OR) outside parentheses. */
+function splitTopLevel(expression: string, keyword: "AND" | "OR"): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const pattern = new RegExp(String.raw`[()]|\b${keyword}\b`, "gi");
+  for (const match of expression.matchAll(pattern)) {
+    if (match[0] === "(") depth += 1;
+    else if (match[0] === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0) {
+      parts.push(expression.slice(start, match.index));
+      start = (match.index ?? 0) + match[0].length;
+    }
+  }
+  parts.push(expression.slice(start));
+  return parts;
+}
+
+/** Removes parentheses that wrap the whole expression. */
+function unwrapParens(expression: string): string {
+  let value = expression.trim();
+  while (value.startsWith("(") && value.endsWith(")")) {
+    let depth = 0;
+    let wraps = true;
+    for (let i = 0; i < value.length; i += 1) {
+      if (value[i] === "(") depth += 1;
+      else if (value[i] === ")") depth -= 1;
+      if (depth === 0 && i < value.length - 1) {
+        wraps = false;
+        break;
+      }
+    }
+    if (!wraps) break;
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+/**
+ * True when a WHERE predicate matches every row: one OR branch whose AND
+ * terms are all always true (`1=1`, `true`, `1`, `NOT false`, `x = x`,
+ * `'a' = 'a'`). `true AND id = 5` is still a filter.
+ */
+function matchesEveryRow(predicate: string): boolean {
+  return splitTopLevel(predicate, "OR").some((branch) =>
+    splitTopLevel(branch, "AND").every((term) => {
+      const value = unwrapParens(term);
+      if (/\b(?:AND|OR)\b/i.test(value)) return matchesEveryRow(value);
+      return /^(?:1\s*=\s*1|true|1|not\s+false|(['"]\d+['"])\s*=\s*\1|([A-Za-z_][\w.]*)\s*=\s*\2)$/i.test(value);
+    }),
+  );
+}
+
+/** True when SQL, Redis or MongoDB text drops, truncates, flushes, or deletes or updates every row. */
+function destructiveStatement(text: string): boolean {
+  if (/\.drop(?:Database)?\s*\(|\.(?:deleteMany|remove|updateMany)\s*\(\s*\{\s*\}/.test(text)) return true;
+  const sql = maskSqlLiterals(text);
+  if (/\bDROP\s+[A-Za-z]/i.test(sql) || /\bTRUNCATE\s+(?:TABLE\s+)?[\w"`[]/i.test(sql) || /\bFLUSH(?:ALL|DB)\b/i.test(sql)) return true;
+  for (const statement of sql.split(";")) {
+    const target = /\bDELETE\s+FROM\s+[\w."`[\]]+|\bUPDATE\s+[\w."`[\]]+\s+SET\b/i.exec(statement);
+    if (!target) continue;
+    // The statement's own WHERE, outside parentheses (a subquery's WHERE does not filter the outer statement).
+    const rest = statement.slice((target.index ?? 0) + target[0].length);
+    let depth = 0;
+    let where = -1;
+    for (const match of rest.matchAll(/[()]|\bWHERE\b/gi)) {
+      if (match[0] === "(") depth += 1;
+      else if (match[0] === ")") depth = Math.max(0, depth - 1);
+      else if (depth === 0) {
+        where = (match.index ?? 0) + match[0].length;
+        break;
+      }
+    }
+    if (where === -1) return true;
+    const predicate = rest.slice(where).split(/\b(?:RETURNING|ORDER\s+BY|LIMIT)\b/i)[0];
+    if (matchesEveryRow(predicate)) return true;
+  }
+  return false;
+}
+
+/** Programs whose output is a transformation of their input or code, so text piped through them cannot be read. */
+const TEXT_TRANSFORMERS =
+  /^(?:base64|base32|basenc|xxd|od|tr|rev|sed|gsed|awk|gawk|mawk|perl|ruby|python[0-9.]*|node|bun|deno|php|openssl|uudecode|iconv|jq|yq|envsubst|m4)$/;
+
+/** A command's literal words and the text of its heredocs and here-strings. */
+function commandText(command: ShellCommand): string[] {
+  const text = command.words.map((word) => word.value);
+  for (const redirect of command.redirects) {
+    if (redirect.heredoc) text.push(redirect.heredoc.body);
+    else if (redirect.op === "<<<" && redirect.target) text.push(redirect.target.value);
+  }
+  return text;
+}
+
+/** Hosts an HTTP DELETE may target without touching a remote service. */
+const LOCAL_URL = /^(?:[a-z]+:\/\/)?(?:localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0|[^/:@\s]+\.localhost)(?:[:/?#]|$)/i;
+
+/** Programs whose arguments name a program to run (unknown wrappers are found by scanning for these names). */
+function isScannedProgram(name: string): boolean {
+  return (
+    FILE_DELETERS.has(name) || TREE_DELETERS.has(name) || SHREDDERS.has(name) || DISK_FORMATTER.test(name) ||
+    name in DELETE_CLIS || SQL_CLIENTS.has(name) || SHELLS.has(name) || INTERPRETER.test(name) ||
+    TRANSPARENT_WRAPPERS.has(name) || [
+      "truncate", "dd", "fallocate", "wipefs", "sgdisk", "nvme", "hdparm", "diskutil", "cp", "mv", "install", "ln",
+      "rsync", "sed", "find", "xargs", "parallel", "git", "git-filter-repo", "bfg", "docker", "podman", "docker-compose",
+      "dropdb", "curl", "wget", "http", "https", "xh", "xhs", "ssh", "tee", "eval", "source",
+    ].includes(name)
+  );
+}
+
+/**
+ * Programs whose first argument is a subcommand that may share a program's
+ * name (`pnpm rm -r pkg`, `make install`, `docker rm c`): their first
+ * argument is not scanned as a program to run.
+ */
+const SUBCOMMAND_PROGRAMS = new Set([
+  "npm", "pnpm", "yarn", "bun", "deno", "cargo", "pip", "pip3", "pipx", "uv", "poetry", "pdm", "hatch", "conda", "mamba",
+  "brew", "apt", "apt-get", "dnf", "yum", "apk", "pacman", "port", "gem", "bundle", "composer", "go", "dotnet", "mvn",
+  "gradle", "make", "just", "task", "rake", "mix", "docker", "podman", "docker-compose", "nerdctl", "systemctl",
+  "launchctl", "tmux", "screen", "nix", "asdf", "mise", "rustup", "nvm", "volta", "sdk",
+]);
+/**
+ * Programs whose arguments are names to look up, documentation, or files and
+ * data, never a command to run: `cp scripts/shred backup/` copies a file.
+ */
+const NON_RUNNING_PROGRAMS = new Set([
+  "man", "which", "type", "whatis", "apropos", "info", "tldr", "help", "whereis", "hash", "complete", "compgen",
+  "cp", "mv", "install", "ln", "rsync", "scp", "rm", "unlink", "rmdir", "truncate", "dd", "tee", "touch", "mkdir", "chmod",
+  "chown", "chgrp", "tar", "zip", "unzip", "gzip", "gunzip", "xz", "zstd", "bzip2", "sed", "awk", "sort", "uniq", "diff",
+  "cmp", "file", "stat", "du", "df", "less", "more", "open", "code", "vim", "vi", "nano", "readlink", "md5sum", "shasum",
+  "sha256sum", "base64", "xxd", "jq", "yq", "fallocate", "shred", "wipe", "srm", "chattr", "setfacl", "mktemp",
+]);
 
 /** Builtins whose `NAME=value` arguments are assignments, which the shell does not split or glob. */
 const DECLARATION_BUILTINS = new Set(["export", "declare", "local", "typeset", "readonly"]);
@@ -473,6 +765,8 @@ const HOME_B = "\u0000user";
 const HOME: GuardPath = ["/", HOME_A, HOME_B];
 const START: GuardPath = ["."];
 const MAX_CWDS = 16;
+/** Upper bound on the words and nested text one command may cost the guard (see Analysis.overBudget). */
+const WORK_LIMIT = 50_000;
 
 /** Files and directories that a command should not write to. `**` matches the directory itself and everything below it. */
 const SENSITIVE_HOME_PATHS = [
@@ -689,6 +983,27 @@ class Analysis {
   /** Source text of the arguments of the program currently being checked, when known. */
   private currentRawArgs: Array<string | undefined> | undefined;
 
+  /** How many wrappers that run a program once per file or input line (find -exec, xargs, parallel) enclose the current one. */
+  private bulk = 0;
+
+  /** Set while scanning a program's arguments for a program it may run (see scanArguments). */
+  private scanning = false;
+
+  /** Words and nested script text checked so far; past WORK_LIMIT the command is refused rather than checked slowly. */
+  private work = 0;
+
+  /** Whether standard input of the pipeline stage being checked is empty (the agent's own input is). */
+  private pipeStdinEmpty = true;
+
+  /** Whether the script being checked starts with empty standard input: the agent's input, or the enclosing command's. */
+  private scriptStdinEmpty = true;
+
+  /** Whether standard input of the command being checked is empty, after its own redirects. */
+  private stdinEmpty = false;
+
+  /** Whether the last command checked writes nothing to standard output. */
+  private lastOutputEmpty = false;
+
   readonly findings = new Set<RuleId>();
   readonly extraTexts: string[] = [];
   allTextOnly = true;
@@ -699,6 +1014,14 @@ class Analysis {
     this.findings.add(id);
   }
 
+  /** Counts work; once over the limit, refuses the command as too complex to review. */
+  private overBudget(units: number): boolean {
+    this.work += units;
+    if (this.work <= WORK_LIMIT) return false;
+    this.add("shell.excessive-nesting");
+    return true;
+  }
+
   /**
    * Parses a string the shell would run as a command line and checks it.
    * It runs in a child process unless `sameShell` is set (eval), so its `cd`
@@ -706,14 +1029,19 @@ class Analysis {
    */
   nestedScript(text: string, depth: number, sameShell = false): void {
     this.allTextOnly = false;
+    if (this.overBudget(Math.ceil(text.length / 16))) return;
     this.extraTexts.push(text);
     const cwds = this.cwds;
+    const stdin = [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty, this.scriptStdinEmpty] as const;
+    // `echo data | sh -c 'cat > f'`: the nested script reads the enclosing command's input.
+    this.scriptStdinEmpty = this.stdinEmpty;
     try {
       this.script(parseShell(text, 0, depth), depth, false);
     } catch (error) {
       this.add(parseFailureRule(error));
     } finally {
       if (!sameShell) this.cwds = cwds;
+      [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty, this.scriptStdinEmpty] = stdin;
     }
   }
 
@@ -741,8 +1069,28 @@ class Analysis {
       const before = this.cwds;
       const isolated = pipeline.commands.length > 1;
       let upstreamUnresolved = false;
+      let upstreamEmpty = true;
+      /** Literal text of earlier stages, and whether any of them transforms text in ways the guard cannot follow. */
+      const upstreamText: string[] = [];
+      let upstreamEncoded = false;
       const pipelineNames = pipeline.commands.map((command, stage) => {
+        this.pipeStdinEmpty = stage === 0 ? this.scriptStdinEmpty : upstreamEmpty;
         const stageNames = this.command(command, depth, topLevel);
+        upstreamEmpty = this.lastOutputEmpty;
+        // `echo 'DELETE FROM users' | psql`: statements piped into a database client.
+        if (stage > 0 && [...stageNames].some((name) => SQL_CLIENTS.has(name))) {
+          if (destructiveStatement(upstreamText.join("\n"))) this.add("database.destructive-ddl");
+          else if (upstreamEncoded) this.add("shell.piped-program");
+        }
+        upstreamText.push(...commandText(command));
+        const program = command.words.find((word) => !isAssignment(word.value))?.value;
+        if (
+          [...stageNames].some((name) => TEXT_TRANSFORMERS.test(name)) ||
+          (program === "printf" && /[%\\]/.test(command.words[1]?.value ?? "")) ||
+          (program === "echo" && command.words.some((word) => /^-[a-zA-Z]*e/.test(word.value)))
+        ) {
+          upstreamEncoded = true;
+        }
         if (isolated) this.cwds = before;
         // `... | base64 -d | sh`: the program comes from the previous stage, which the guard cannot read.
         if (stage > 0 && this.lastReadsStdin) this.add("shell.piped-program");
@@ -764,16 +1112,26 @@ class Analysis {
   /** Checks a command or process substitution, which runs in its own subshell. */
   private substitution(sub: ShellScript, depth: number): Set<string> {
     const cwds = this.cwds;
+    const stdin = [this.stdinEmpty, this.scriptStdinEmpty] as const;
+    this.scriptStdinEmpty = this.stdinEmpty;
     try {
       return this.script(sub, depth + 1, false);
     } finally {
       this.cwds = cwds;
+      [this.stdinEmpty, this.scriptStdinEmpty] = stdin;
     }
   }
 
   /** Checks one simple command. Returns the names of the programs it runs (including nested ones). */
   private command(command: ShellCommand, depth: number, topLevel: boolean): Set<string> {
     const names = new Set<string>();
+    let stdinEmpty = this.pipeStdinEmpty;
+    for (const redirect of command.redirects) {
+      if (redirect.heredoc) stdinEmpty = redirect.heredoc.body.trim() === "";
+      else if (redirect.op === "<<<") stdinEmpty = (redirect.target?.value ?? "") === "";
+      else if (redirect.op === "<" || redirect.op === "<>") stdinEmpty = redirect.target?.value === "/dev/null";
+    }
+    this.stdinEmpty = stdinEmpty;
     this.lastReadsStdin = false;
     this.interpreterReadsStdin = false;
     const wordFetches: boolean[] = [];
@@ -814,8 +1172,14 @@ class Analysis {
       if (word.dynamic || (word.glob && value.startsWith("-"))) return 1;
       return word.glob && /^[*?[]/.test(word.raw) ? 3 : 0;
     });
+    this.stdinEmpty = stdinEmpty;
     const effective = this.argv(argv, depth, command, raws, unresolved);
     effective.names.forEach((name) => names.add(name));
+
+    // `: > file`, `> file`, `cat /dev/null > file`, `true | tee file`: writing nothing over a file empties it.
+    const outputEmpty = producesNothing(command, argv, effective, stdinEmpty);
+    if (outputEmpty && !command.groupRedirect && command.redirects.some(truncatesFile)) this.add("filesystem.destroy-data");
+    this.lastOutputEmpty = outputEmpty;
 
     // Running the output of a download: `$(curl ...)` as the command, or fed to a shell.
     const commandWord = command.words.findIndex((word) => !isAssignment(word.value));
@@ -896,6 +1260,22 @@ class Analysis {
    * runner, and whether the command is text-only.
    */
   private argv(
+    input: string[],
+    depth: number,
+    command?: ShellCommand,
+    raws?: Array<string | undefined>,
+    unresolved?: Unresolved[],
+  ): ArgvResult {
+    const bulk = this.bulk;
+    if (this.overBudget(input.length)) return { names: new Set(), textOnly: false };
+    try {
+      return this.unwrapAndCheck(input, depth, command, raws, unresolved);
+    } finally {
+      this.bulk = bulk;
+    }
+  }
+
+  private unwrapAndCheck(
     input: string[],
     depth: number,
     command?: ShellCommand,
@@ -1001,7 +1381,10 @@ class Analysis {
         return { names, runner: name, textOnly: false };
       }
       if (unwrapped) {
-        if (name === "xargs") viaXargs = true;
+        if (name === "xargs") {
+          viaXargs = true;
+          this.bulk += 1;
+        }
         if (!TRANSPARENT_WRAPPERS.has(name)) textOnly = false;
         argv = unwrapped;
         afterWrapper = true;
@@ -1015,6 +1398,8 @@ class Analysis {
       this.currentCommand = command;
       this.programRules(name, args, depth);
       if (!this.isTextOnly(name, args)) textOnly = false;
+      // An unknown wrapper (`caffeinate`, `docker exec c`, `npx`) may run a program named in its arguments.
+      if (!this.scanning && !textOnly && !NON_RUNNING_PROGRAMS.has(name)) this.scanArguments(name, args, depth);
       return { names, runner: name, runnerIndex: index, textOnly };
     }
     this.add("shell.excessive-nesting");
@@ -1186,19 +1571,34 @@ class Analysis {
       case "su":
       case "runuser":
         return this.switchUser(name, args, depth);
+      case "ssh": {
+        // ssh [options] HOST [COMMAND...]: the remote shell runs the joined command words.
+        const rest = skipOptions(args, SSH_VALUE_OPTIONS);
+        if (rest.length > 1) this.nestedScript(rest.slice(1).join(" "), depth + 1);
+        return "stop";
+      }
+      case "parallel":
+        this.parallel(args, depth);
+        return "stop";
       case "find": {
         for (let i = 0; i < args.length; i += 1) {
           if (["-exec", "-execdir", "-ok", "-okdir"].includes(args[i])) {
             const end = args.findIndex((arg, j) => j > i && (arg === ";" || arg === "+"));
             const inner = args.slice(i + 1, end === -1 ? undefined : end);
             const rawArgs = this.currentRawArgs;
-            this.argv(
-              inner,
-              depth + 1,
-              undefined,
-              rawArgs?.slice(i + 1, end === -1 ? undefined : end),
-              unresolved?.slice(i + 1, end === -1 ? undefined : end),
-            );
+            // The program runs once for every file found, so a single-file deletion becomes a tree deletion.
+            this.bulk += 1;
+            try {
+              this.argv(
+                inner,
+                depth + 1,
+                undefined,
+                rawArgs?.slice(i + 1, end === -1 ? undefined : end),
+                unresolved?.slice(i + 1, end === -1 ? undefined : end),
+              );
+            } finally {
+              this.bulk -= 1;
+            }
             this.allTextOnly = false;
             i = end === -1 ? args.length : end;
           }
@@ -1305,24 +1705,17 @@ class Analysis {
   }
 
   private programRules(name: string, args: string[], depth: number): void {
+    this.effects(name, args);
     const { options, operands } = splitOptions(args);
     const has = (...values: string[]) => options.some((option) => values.includes(option));
     switch (name) {
-      case "rm": {
-        const recursive = has("--recursive") || shortCluster(options, "r") || shortCluster(options, "R");
-        const forced = has("--force") || shortCluster(options, "f");
-        if (recursive && forced) {
-          this.add(rmTargetsAreCritical(operands) ? "filesystem.rm-critical-target" : "filesystem.rm-recursive-force");
-        }
-        return;
-      }
       case "find":
         if (args.includes("-delete")) this.add("filesystem.rm-recursive-force");
         return;
       case "rsync":
         // A dry run (`-n`, `--dry-run`) only lists what it would delete.
         if (
-          options.some((option) => /^--(?:delete|remove-source-files)/.test(option)) &&
+          options.some((option) => /^--(?:del(?:ete.*)?|remove-source-files)$/.test(option.split("=")[0])) &&
           !has("--dry-run") &&
           !shortCluster(options, "n")
         ) {
@@ -1409,6 +1802,11 @@ class Analysis {
       case "podman": {
         const pairs = operands.map((arg, i) => `${arg} ${operands[i + 1] ?? ""}`);
         if (pairs.includes("system prune") || pairs.includes("volume prune")) this.add("infrastructure.destroy");
+        // Volumes hold persistent data: `volume rm`, and `rm -v` / `container rm -v` / `compose rm -v` with a container's volumes.
+        const sub = commandPath(args, { depth: 2, values: ["-H", "--host", "-c", "--context", "--config", "-l", "--log-level"], rule: "infrastructure.destroy" });
+        if (sub[0] === "volume" && ["rm", "remove"].includes(sub[1] ?? "")) this.add("infrastructure.destroy");
+        const removesContainer = sub[0] === "rm" || ((sub[0] === "container" || sub[0] === "compose" || name === "docker-compose") && ["rm", "remove"].includes(sub[1] ?? sub[0]));
+        if (removesContainer && (has("--volumes") || shortCluster(options, "v"))) this.add("infrastructure.destroy");
         const composeDown = (name === "docker-compose" || operands.includes("compose")) && operands.includes("down");
         if (composeDown && (has("--volumes") || shortCluster(options, "v") || options.some((o) => o.startsWith("--volumes=")))) {
           this.add("infrastructure.destroy");
@@ -1478,7 +1876,252 @@ class Analysis {
             }
           }
           if (INTERPRETER_DESTRUCTIVE_CALL.test(text.join("\n"))) this.add("interpreter.destructive-call");
+          // SQL run through a driver (`sqlite3.connect(...).execute("DELETE FROM t")`) sits in the code's string literals.
+          const code = text.join("\n");
+          const literals = [...code.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+          if ([code, ...literals].some(destructiveStatement)) this.add("database.destructive-ddl");
         }
+    }
+  }
+
+  /**
+   * Rules about what a program does to data: deleting or zeroing files,
+   * erasing disks, and deleting cloud, cluster or database resources. They
+   * run for the program itself and for every program a wrapper runs.
+   */
+  private effects(name: string, args: string[]): void {
+    const { options, operands } = splitOptions(args);
+    const has = (...values: string[]) => options.some((option) => values.includes(option));
+    // Under find -exec, xargs or parallel the files come from the wrapper, so a program with no operand still gets them.
+    const targets = operands.length > 0 || this.bulk > 0;
+    if (FILE_DELETERS.has(name) || TREE_DELETERS.has(name)) {
+      if (!targets) return;
+      const recursive =
+        TREE_DELETERS.has(name) || (name === "rm" && (has("--recursive") || shortCluster(options, "r") || shortCluster(options, "R")));
+      if (recursive) {
+        this.add(rmTargetsAreCritical(operands) ? "filesystem.rm-critical-target" : "filesystem.rm-recursive-force");
+      } else if (this.bulk > 0 || operands.some((operand) => /[*?[]/.test(operand) && !/[$`]/.test(operand) && this.outsideStart(operand))) {
+        // Once per file found (find -exec rm, xargs rm), or a glob over a directory outside the workspace (rm ~/work/*).
+        this.add("filesystem.rm-recursive-force");
+      }
+      return;
+    }
+    if (SHREDDERS.has(name)) {
+      if (targets) this.add("filesystem.destroy-data");
+      return;
+    }
+    if (DISK_FORMATTER.test(name)) {
+      this.add("storage.raw-device-write");
+      return;
+    }
+    switch (name) {
+      case "truncate": {
+        // Only growing a file keeps its data: +SIZE, >SIZE (at least) and %SIZE (round up).
+        let shrinks = false;
+        args.forEach((arg, i) => {
+          const cluster = /^-[co]*s(.*)$/.exec(arg);
+          const size = longValue(arg, "--size", args, i) ?? (cluster ? cluster[1] || args[i + 1] : undefined);
+          if (size !== undefined && !/^[+>%]/.test(size)) shrinks = true;
+          if (/^-[co]*r/.test(arg) || /^--reference(?:=|$)/.test(arg)) shrinks = true;
+        });
+        if (shrinks && targets) this.add("filesystem.destroy-data");
+        return;
+      }
+      case "fallocate":
+        if (
+          has("--punch-hole", "--dig-holes", "--collapse-range", "--zero-range") ||
+          ["p", "d", "c", "z"].some((letter) => shortCluster(options, letter))
+        ) {
+          this.add("filesystem.destroy-data");
+        }
+        return;
+      case "dd":
+        // A device is storage.raw-device-write; a file is overwritten from the start.
+        // A target built at run time is shell.unresolved-argument.
+        if (args.some((arg) => /^of=/i.test(arg) && !/^\/dev\/|[$`]/.test(arg.slice(3)))) this.add("filesystem.destroy-data");
+        return;
+      case "sed": {
+        // `sed -i d file` and `sed -i '1,$d' file` delete every line.
+        const inPlace = options.some((option) => /^(?:-[A-Za-z]*i.*|--in-place(?:=.*)?)$/.test(option) && !option.startsWith("-e"));
+        if (!inPlace) return;
+        const scripts: string[] = [];
+        args.forEach((arg, i) => {
+          if (arg === "-e" || arg === "--expression") scripts.push(args[i + 1] ?? "");
+          else if (arg.startsWith("--expression=")) scripts.push(arg.slice(13));
+        });
+        if (!scripts.length) {
+          // The script is the first operand; BSD sed takes the backup suffix as a separate word (`-i ''`).
+          const rest = args.filter((arg, i) => !(arg === "" && args[i - 1] === "-i"));
+          const script = splitOptions(rest).operands[0];
+          if (script !== undefined) scripts.push(script);
+        }
+        if (scripts.some((script) => /^\s*(?:(?:0|1)\s*,\s*\$\s*)?d\s*;?\s*$/.test(script))) this.add("filesystem.destroy-data");
+        return;
+      }
+      case "tee":
+        // Nothing to copy: every file named is emptied.
+        if (this.stdinEmpty && !has("--append") && !shortCluster(options, "a") && operands.some((operand) => !operand.startsWith("/dev/"))) {
+          this.add("filesystem.destroy-data");
+        }
+        return;
+      case "cp":
+      case "mv":
+      case "install":
+      case "ln":
+      case "rsync": {
+        const { destinations, sources } =
+          name === "rsync" ? { destinations: operands.slice(-1), sources: operands.slice(0, -1) } : copyOperands(name, args);
+        // `cp /dev/null file`, `install /dev/null file`, `ln -sf /dev/null file`: the file now holds nothing.
+        const replaces = name !== "ln" || has("--force") || shortCluster(options, "f");
+        if (replaces && sources.some((source) => EMPTY_SOURCE.test(source)) && destinations.some((dest) => !SAFE_DEVICE.test(dest))) {
+          this.add("filesystem.destroy-data");
+        }
+        // `mv file /dev/null` discards the file.
+        if (name === "mv" && sources.length && destinations.some((dest) => EMPTY_SOURCE.test(dest))) this.add("filesystem.destroy-data");
+        return;
+      }
+      case "sgdisk":
+        if (options.some((option) => /^(?:-[A-Za-y]*[Zz]|--zap(?:-all)?)$/.test(option))) this.add("storage.raw-device-write");
+        return;
+      case "nvme":
+        if (["format", "sanitize"].includes(operands[0] ?? "")) this.add("storage.raw-device-write");
+        return;
+      case "hdparm":
+        if (options.some((option) => /^--(?:security-erase|trim-sector-ranges)/.test(option))) this.add("storage.raw-device-write");
+        return;
+      case "git-filter-repo":
+      case "bfg":
+        this.add("git.rewrite-history");
+        return;
+      case "curl":
+      case "wget":
+      case "http":
+      case "https":
+      case "xh":
+      case "xhs":
+        if (httpDeletesRemote(name, args)) this.add("cloud.delete-resource");
+        return;
+      default:
+        break;
+    }
+    if (SQL_CLIENTS.has(name)) {
+      const text = [...args];
+      for (const redirect of this.currentCommand?.redirects ?? []) {
+        if (redirect.heredoc) text.push(redirect.heredoc.body);
+        else if (redirect.op === "<<<" && redirect.target) text.push(redirect.target.value);
+      }
+      if (destructiveStatement(text.join("\n"))) this.add("database.destructive-ddl");
+    }
+    const cli = Object.hasOwn(DELETE_CLIS, name) ? DELETE_CLIS[name] : undefined;
+    if (cli) this.cliEffects(name, cli, args);
+  }
+
+  /** Cloud, hosting, cluster and infrastructure CLIs: a destructive verb in the leading command words, or a deleting sync. */
+  private cliEffects(name: string, cli: DeleteCli, args: string[]): void {
+    const { options } = splitOptions(args);
+    const has = (...values: string[]) => options.some((option) => values.includes(option));
+    const path = commandPath(args, cli);
+    const local = path.length > 0 && (cli.local ?? []).includes(path[0]);
+    if (!local && path.some((word) => word.split(/[-_:.]/).some((part) => DESTRUCTIVE_VERBS.has(part)))) this.add(cli.rule);
+    if (cli.syncDelete) {
+      args.forEach((arg, i) => {
+        const match = /^--(?:delete|remove)(?:-[a-z-]+)?(?:=(.*))?$/.exec(arg);
+        if (!match) return;
+        const value = match[1] ?? (/^(?:true|false|yes|no|0|1)$/i.test(args[i + 1] ?? "") ? args[i + 1] : "true");
+        if (!/^(?:false|no|0)$/i.test(value)) this.add(cli.rule);
+      });
+      // `aws s3 cp /dev/null s3://b/k`, `--body /dev/null`: an object overwritten with nothing.
+      if (args.some((arg) => EMPTY_SOURCE.test(arg.replace(/^[^=]*=/, "").replace(/^fileb?:\/\//, "")))) this.add(cli.rule);
+      // gsutil rsync -d, rclone sync / bisync: files missing from the source are deleted at the destination.
+      if (name === "gsutil" && path[0] === "rsync" && shortCluster(options, "d")) this.add(cli.rule);
+      if (name === "rclone" && (path[0] === "sync" || path[0] === "bisync")) this.add(cli.rule);
+    }
+    switch (name) {
+      case "kubectl":
+      case "oc":
+        if (path[0] === "drain" || (path[0] === "replace" && has("--force")) || (path[0] === "apply" && options.some((o) => /^--prune(?:=|$)/.test(o)))) {
+          this.add(cli.rule);
+        }
+        break;
+      case "terraform":
+      case "tofu":
+      case "terragrunt":
+        // -replace destroys and recreates a resource; taint marks one for that on the next apply.
+        if ((path[0] === "apply" && options.some((o) => /^-(?:replace|destroy)(?:=|$)/.test(o))) || path[0] === "taint") this.add(cli.rule);
+        break;
+      case "pulumi":
+        if (path[0] === "down" || (path[0] === "up" && options.some((o) => /^--(?:target-)?replace(?:=|$)/.test(o)))) this.add(cli.rule);
+        break;
+      case "gh":
+        // gh api -X DELETE repos/OWNER/REPO
+        if (path[0] === "api" && httpMethod(args, ["-X", "--method"]) === "DELETE") this.add(cli.rule);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** True when a path, resolved against every directory the command may run in, is outside the start directory and /tmp. */
+  private outsideStart(path: string): boolean {
+    return this.cwds.some((cwd) => {
+      const [root, first, second] = resolvePath(path, cwd).map((segment) => segment.toLowerCase());
+      if (root === ".") return false;
+      const temporary = root === "/" && (first === "tmp" || (first === "private" && second === "tmp") || (first === "var" && second === "folders"));
+      return !temporary;
+    });
+  }
+
+  /**
+   * GNU parallel runs its command once per input, through a shell. The
+   * command and the `:::` inputs are checked together as one command line;
+   * with no command, each input is itself a command line.
+   */
+  private parallel(args: string[], depth: number): void {
+    const rest = skipOptions(args, PARALLEL_VALUE_OPTIONS);
+    const separator = rest.findIndex((arg) => /^:{3,4}\+?$/.test(arg));
+    const commandWords = separator === -1 ? rest : rest.slice(0, separator);
+    const inputs: string[] = [];
+    let fromFiles = separator === -1 || args.some((arg) => arg === "-a" || arg.startsWith("--arg-file"));
+    let kind = "";
+    for (const arg of separator === -1 ? [] : rest.slice(separator)) {
+      if (/^:{3,4}\+?$/.test(arg)) kind = arg.startsWith("::::") ? "files" : "args";
+      else if (kind === "args") inputs.push(arg);
+      else fromFiles = true;
+    }
+    this.bulk += 1;
+    try {
+      if (commandWords.length) this.nestedScript([...commandWords, ...inputs.map(shellQuote)].join(" "), depth + 1);
+      else for (const input of inputs) this.nestedScript(input, depth + 1);
+    } finally {
+      this.bulk -= 1;
+    }
+    // Inputs read from standard input or a file: arguments the guard cannot see, or whole command lines.
+    if (fromFiles) this.add(commandWords.length ? "shell.unresolved-argument" : "shell.piped-program");
+  }
+
+  /**
+   * Checks the arguments of a program the guard does not unwrap for the name
+   * of a program it may run (`caffeinate truncate -s 0 f`, `docker exec c rm -r /data`,
+   * `npx wrangler delete`). Each such suffix is checked as its own command.
+   */
+  private scanArguments(name: string, args: string[], depth: number): void {
+    // Programs with their own rules use words like `rm` and `delete` as subcommands; only a command after `--` runs.
+    const ownRules = name === "git" || Object.hasOwn(DELETE_CLIS, name) || SQL_CLIENTS.has(name);
+    const from = ownRules ? args.indexOf("--") + 1 : 0;
+    if (ownRules && from === 0) return;
+    this.scanning = true;
+    try {
+      args.forEach((arg, i) => {
+        if (i < from) return;
+        if (arg.startsWith("-") || arg.includes("=")) return;
+        const word = basename(arg);
+        if (!isScannedProgram(word)) return;
+        // `git rm -r dir`, `pnpm rm -r pkg`: a subcommand that shares a program's name.
+        if (i === 0 && SUBCOMMAND_PROGRAMS.has(name)) return;
+        this.argv(args.slice(i), depth + 1);
+      });
+    } finally {
+      this.scanning = false;
     }
   }
 
@@ -1495,11 +2138,42 @@ class Analysis {
       case "reset":
         if (has("--hard")) this.add("git.discard-worktree");
         break;
+      case "rm":
+        // Without --cached, a forced removal deletes uncommitted changes.
+        if ((has("--force") || shortCluster(options, "f")) && !has("--cached")) this.add("git.discard-worktree");
+        break;
+      case "switch":
+        if (has("--discard-changes", "--force") || shortCluster(options, "f")) this.add("git.discard-worktree");
+        break;
+      case "worktree":
+        if (operands[0] === "remove" && (has("--force") || shortCluster(options, "f"))) this.add("git.discard-worktree");
+        break;
+      case "update-ref":
+        if (has("-d", "--delete")) this.add("git.rewrite-history");
+        break;
+      case "filter-repo":
+        this.add("git.rewrite-history");
+        break;
+      case "reflog":
+        // `reflog expire --expire=now` and `reflog delete` drop the only record of rewritten or deleted commits.
+        if (operands[0] === "delete" || (operands[0] === "expire" && rest.some((arg, i) => /^--expire(?:-unreachable)?(?:=|$)/.test(arg) && /^(?:--[a-z-]+=)?(?:now|all)$/i.test(arg.includes("=") ? arg : rest[i + 1] ?? "")))) {
+          this.add("git.rewrite-history");
+        }
+        break;
+      case "gc":
+        if (rest.some((arg, i) => /^--prune(?:=|$)/.test(arg) && /^(?:--prune=)?(?:now|all)$/i.test(arg.includes("=") ? arg : rest[i + 1] ?? ""))) {
+          this.add("git.rewrite-history");
+        }
+        break;
+      case "prune":
+        this.add("git.rewrite-history");
+        break;
       case "clean":
         if (has("--force") || shortCluster(options, "f")) this.add("git.discard-worktree");
         break;
       case "checkout":
-        if (rest[0] === "--") this.add("git.discard-worktree");
+        // `git checkout -- f`, `git checkout HEAD -- f`, `git checkout .` and `-f` overwrite uncommitted changes.
+        if (rest.includes("--") || operands.includes(".") || has("--force") || shortCluster(options, "f")) this.add("git.discard-worktree");
         break;
       case "restore":
         this.add("git.discard-worktree");
@@ -1507,6 +2181,8 @@ class Analysis {
       case "branch":
         if (
           shortCluster(options, "D") ||
+          shortCluster(options, "M") ||
+          shortCluster(options, "C") ||
           ((has("--delete") || shortCluster(options, "d")) && (has("--force") || shortCluster(options, "f")))
         ) {
           this.add("git.discard-worktree");
@@ -1520,7 +2196,11 @@ class Analysis {
           has("--force") ||
           options.some((option) => option.startsWith("--force=")) ||
           shortCluster(options, "f") ||
-          operands.some((operand) => operand.startsWith("+"))
+          operands.some((operand) => operand.startsWith("+")) ||
+          // Deleting remote branches: --delete, -d, --mirror, --prune, or an empty source (`origin :main`).
+          has("--delete", "--mirror", "--prune") ||
+          shortCluster(options, "d") ||
+          operands.slice(1).some((operand) => operand.startsWith(":"))
         ) {
           this.add("git.rewrite-remote");
         }
@@ -1582,6 +2262,7 @@ class Analysis {
         if (rest[0] === "run") this.argv(rest.slice(1), depth + 1);
         break;
       case "filter-branch":
+        this.add("git.rewrite-history");
         this.add("shell.program-launcher-option");
         break;
       default:
@@ -1670,6 +2351,114 @@ function interpreterProgram(name: string, args: string[]): { code: string[]; scr
     return code.length ? { code, stdinProgram: false } : { code, scriptFile: i, stdinProgram: false };
   }
   return { code, stdinProgram: !code.length };
+}
+
+const SSH_VALUE_OPTIONS = new Set([
+  "-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w",
+]);
+const PARALLEL_VALUE_OPTIONS = new Set([
+  "-j", "--jobs", "-P", "--max-procs", "-S", "--sshlogin", "--slf", "--sshloginfile", "-n", "--max-args", "-N", "-I", "-C",
+  "--colsep", "-d", "--delimiter", "-a", "--arg-file", "-E", "--results", "--res", "--joblog", "--tmpdir", "--delay",
+  "--timeout", "--retries", "-L", "--max-lines", "-s", "--max-chars", "--workdir", "--wd", "--tagstring", "--basefile",
+  "--return", "--memfree", "--load", "--nice", "--halt", "--env", "--rpl", "--shebang-wrap",
+]);
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The leading command words of a CLI (`s3api delete-bucket`), skipping global options and their values. */
+function commandPath(args: string[], cli: DeleteCli): string[] {
+  const path: string[] = [];
+  for (let i = 0; i < args.length && path.length < cli.depth; i += 1) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (arg.startsWith("-")) {
+      const global = cli.values?.includes(arg.split("=")[0]);
+      if (global && !arg.includes("=")) i += 1;
+      // Past the first command word, other options belong to the subcommand, and what follows them is their values.
+      if (!global && path.length) break;
+      continue;
+    }
+    if (!/^[A-Za-z][A-Za-z0-9]*(?:[-_:.][A-Za-z0-9]+)*$/.test(arg)) break;
+    path.push(arg.toLowerCase());
+    // `instances describe delete-worker`: what follows a read or other non-destructive verb is a resource name.
+    if (TERMINAL_VERBS.has(arg.toLowerCase().split(/[-_:.]/)[0])) break;
+  }
+  return path;
+}
+
+/** The value of an HTTP method option (`-X DELETE`, `-XDELETE`, `--request=DELETE`), upper-cased. */
+function httpMethod(args: string[], names: string[]): string | undefined {
+  let method: string | undefined;
+  args.forEach((arg, i) => {
+    for (const name of names) {
+      if (arg === name) method = args[i + 1];
+      else if (name.startsWith("--") && arg.startsWith(`${name}=`)) method = arg.slice(name.length + 1);
+      else if (!name.startsWith("--") && arg.startsWith(name) && arg.length > name.length) method = arg.slice(name.length);
+    }
+  });
+  return method?.toUpperCase();
+}
+
+/** True for an HTTP DELETE request to anything other than the local machine. */
+function httpDeletesRemote(name: string, args: string[]): boolean {
+  const { operands } = splitOptions(args);
+  if (name === "curl") {
+    if (httpMethod(args, ["-X", "--request"]) !== "DELETE") return false;
+  } else if (name === "wget") {
+    if (httpMethod(args, ["--method"]) !== "DELETE") return false;
+  } else if (operands[0]?.toUpperCase() !== "DELETE") {
+    // httpie and xh: `http DELETE example.com/x`
+    return false;
+  }
+  // Words that look like a URL or host (option values such as headers do not).
+  const urls = args
+    .map((arg) => arg.replace(/^--url=/, ""))
+    .filter((arg) => /^(?:[a-z][a-z0-9+.-]*:\/\/|localhost\b|\[|[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:[/?#]|$)|[\w-]+:\d+)/i.test(arg));
+  return !urls.length || urls.some((url) => !LOCAL_URL.test(url));
+}
+
+function truncatesFile(redirect: ShellRedirect): boolean {
+  const target = redirect.target?.value;
+  if (!target || !/^(?:>|>\||&>|>&)$/.test(redirect.op)) return false;
+  if (redirect.op === ">&" && /^(?:\d+-?|-)$/.test(target)) return false;
+  return !target.startsWith("/dev/") && !/^[<>]\(/.test(target);
+}
+
+/** Filters that copy standard input to standard output when no file is named. */
+const STDIN_FILTERS = new Set(["cat", "tac", "tee", "sort", "uniq", "head", "tail", "cut", "nl", "rev", "base64", "tr"]);
+
+/**
+ * True when a command writes nothing to standard output, so redirecting it
+ * to a file only empties the file: no command at all (`> f`), `:`/`true`,
+ * `echo -n`, `printf ''`, `cat /dev/null`, or a filter with empty input.
+ */
+function producesNothing(command: ShellCommand, argv: string[], effective: ArgvResult, stdinEmpty: boolean): boolean {
+  if (command.groupRedirect || command.casePattern) return false;
+  const first = argv.findIndex((word) => !isAssignment(word));
+  if (first === -1) return true;
+  if (effective.runner === undefined) return basename(argv[first]) === "exec" && first === argv.length - 1;
+  if (effective.runnerIndex === undefined) return false;
+  const name = effective.runner;
+  const args = argv.slice(effective.runnerIndex + 1);
+  const { operands } = splitOptions(args);
+  switch (name) {
+    case ":":
+    case "true":
+    case "false":
+      return true;
+    case "echo":
+      return operands.every((operand) => operand === "");
+    case "printf":
+      return args.length > 0 && /^(?:%[sb])?$/.test(args[0]) && args.slice(1).every((arg) => arg === "");
+    default:
+      break;
+  }
+  if (!STDIN_FILTERS.has(name)) return false;
+  if (name === "cat" && operands.length && operands.every((operand) => operand === "/dev/null")) return true;
+  const files = name === "tr" ? [] : operands.filter((operand) => operand !== "-");
+  return stdinEmpty && !files.length;
 }
 
 function parseFailureRule(error: unknown): RuleId {

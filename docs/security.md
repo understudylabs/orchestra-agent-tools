@@ -83,7 +83,21 @@ aliases), the runtime applies a small app-owned command guard:
   allowed.
 
 The guard covers high-confidence destructive filesystem, disk, process, Git,
-database, infrastructure, cloud-delete, and remote-script-pipe patterns, and
+database, infrastructure, cloud-delete, and remote-script-pipe patterns. It
+classifies commands by their effect rather than one spelling: recursive or bulk
+deletion (`rm -r`, `find -delete`, `find -exec rm`, `xargs rm`, `rsync
+--delete`), zeroing or shredding files (`truncate`, `shred`, `: > file`,
+`cp /dev/null`, `dd of=`, `fallocate --punch-hole`), erasing disks, Git
+operations that discard work or rewrite or delete history (force and delete
+pushes, `reset --hard`, `clean -f`, `branch -D`, `filter-repo`, `reflog
+expire`, `gc --prune=now`), cloud, cluster and hosting CLIs whose command
+words include a destructive verb (`delete`, `destroy`, `terminate`, `remove`,
+`rm`, `rb`, `purge`, `prune`, `uninstall`, ...), HTTP `DELETE` requests to
+remote hosts, and database clients running `DROP`, `TRUNCATE`, `FLUSHALL`, or
+a `DELETE`/`UPDATE` without a real `WHERE` clause. These rules apply to the
+program itself and to programs run through wrappers, including unknown
+wrappers whose arguments name a known program. Deleting one named file in the
+workspace stays allowed. The guard also
 rejects options that make an allowed tool start another program (for example
 `rg --pre`, `git -c core.pager=...` or a `GIT_PAGER`/`PAGER` value that is not a
 plain pager such as `cat` or `less`). It also blocks writes to credential, SSH,
