@@ -425,7 +425,7 @@ fields the local record omits are part of the publish review. Publishing to a
 shared repository is an upload — gate it like any other (see Safety Gates).
 
 > `orchestra experiments new` opens an experiment and copies the baseline
-> hash-chain into `pins`; `understudy next` reads the artifacts on disk plus the
+> hash-chain into `pins`; `orchestra next` reads the artifacts on disk plus the
 > active experiment to report the loop step and the command to run next;
 > `orchestra experiments outcome` records the verdict. On `optimize-workload
 > adapter run --execute` the candidate is frozen into the active experiment

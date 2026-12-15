@@ -1,6 +1,6 @@
 # Find captures near an execution
 
-When your application database has an execution timestamp but no Understudy
+When your application database has an execution timestamp but no Orchestra
 request or trace ID, search for candidate captures in that time window. These
 examples use invented project names and timestamps.
 

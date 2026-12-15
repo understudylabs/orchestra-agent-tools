@@ -202,7 +202,7 @@ Open or reuse an experiment before optimizing with `orchestra experiments new`
 the active experiment directory automatically; `orchestra experiments freeze`
 does it explicitly and also freezes a `--claim-from <path>`. The optimizer's
 working artifacts (`eval-input-candidate.json`, `proof-packet.json`, adapter
-outputs) stay under `.understudy/optimize-workload/`. Run `understudy next` to
+outputs) stay under `.understudy/optimize-workload/`. Run `orchestra next` to
 see the current loop step.
 
 The previous Python helper scripts have been removed with the Python CLI

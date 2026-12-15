@@ -36,7 +36,7 @@ privacy, and ownership tradeoffs inspectable instead of hiding them behind one s
 ## Product surfaces
 
 - `orchestra-agent-tools` (formerly `understudy-agent-tools`) is the preinstalled Orchestra skill and CLI product used
-  by coding agents and Understudy Desktop.
+  by coding agents and Orchestra Desktop.
 - The root `understudy` skill progressively routes an agent to one specialist skill
   at a time.
 - Desktop is the local control plane for chat, models, evidence, evaluation, and

@@ -142,11 +142,11 @@ the user intent; do not route to the old names:
 | `walkthrough-public-benchmark-ladder` | `capture-evidence/references/public-benchmark-path.md` |
 
 `use-understudy-gateway` includes the public model-routing workflow. Agents can
-list routeable Understudy model IDs without supplier/provider details, run
+list routeable Orchestra model IDs without supplier/provider details, run
 probe-only gateway health/completion checks, list/create/update workloads, view
 redacted capture metadata, set a traffic percentage for a project workload, and
 clear or roll back that route. Application code still calls the normal gateway
-path; the control plane decides what percentage goes to the selected Understudy
+path; the control plane decides what percentage goes to the selected Orchestra
 model and what remains passthrough/frontier.
 
 Hosted capture commands are metadata-first. `captures list --from <timestamp>
@@ -199,7 +199,7 @@ guidance lives in skills rather than first-class CLI commands.
 GEPA execution is exposed through named adapters. The live DSPy adapter is
 exposed through
 `optimize-workload adapter run --adapter dspy-gepa --execute`: it resolves the
-authenticated Understudy gateway key, passes it into the local `uv` runtime as
+authenticated Orchestra gateway key, passes it into the local `uv` runtime as
 environment, verifies exact `dspy==3.4.1`, `gepa[dspy]==0.1.4`, and
 `cloudpickle==3.1.2` installs plus bounded `litellm>=1.83,<2` on Python 3.13,
 meters every call at the DSPy engine seam,
@@ -221,7 +221,7 @@ prices, not the provider's final bill.
 
 Program bridges may bind student and reflection to independent credential-free
 base URLs and credential environment-variable names. Missing role mappings use
-the Understudy Gateway. Receipts distinguish the CLI-requested alias, exact
+the Orchestra Gateway. Receipts distinguish the CLI-requested alias, exact
 executed DSPy/LiteLLM model, and any provider response identity actually
 exposed; they do not infer ZDR from the route. Admission also keeps typed
 provider-free input rows (`input_bundle_sha256`) distinct from the endpoint's

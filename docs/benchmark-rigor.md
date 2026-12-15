@@ -1,6 +1,6 @@
 # Benchmark rigor: the ABC mapping
 
-How the Understudy evidence loop satisfies the **Agentic Benchmark Checklist
+How the Orchestra evidence loop satisfies the **Agentic Benchmark Checklist
 (ABC)** from [uiuc-kang-lab/agentic-benchmarks](https://github.com/uiuc-kang-lab/agentic-benchmarks),
 and where it still falls short. ABC organizes benchmark rigor into three
 dimensions — **outcome validity** (the success signal genuinely means
@@ -12,7 +12,7 @@ and WebArena's string-matching validators were exploitable.
 
 ## Outcome validity
 
-| ABC item | Understudy mechanism |
+| ABC item | Orchestra mechanism |
 | --- | --- |
 | Success signal genuinely means success (no string-match exploits) | Final-state validators score *what got written*, not trajectory or string match ([`skills/design-simulated-environment/SKILL.md`](../skills/design-simulated-environment/SKILL.md)); schema pass is kept separate from quality pass, with verbatim-evidence and conditional-required grounding checks ([`skills/capture-evidence/SKILL.md`](../skills/capture-evidence/SKILL.md)) |
 | Resist reward hacking | Reward-hacking sentinels: no-op, wrong-values, and metric-gaming runs must all score near 0; precision and forbidden-write axes keep recall un-gameable ([`skills/design-simulated-environment/SKILL.md`](../skills/design-simulated-environment/SKILL.md) → Validator quality gates) |
@@ -21,7 +21,7 @@ and WebArena's string-matching validators were exploitable.
 
 ## Task validity
 
-| ABC item | Understudy mechanism |
+| ABC item | Orchestra mechanism |
 | --- | --- |
 | Every task verified solvable; oracle solver exists | Scripted oracle must score 1.0 before any model score is trusted (design-simulated-environment recipe step 5 and rigor checklist) |
 | Agent isolated from ground truth | Gold-leakage audit: gold answers must not be reachable from seeded fixtures, tool results, or read calls (design-simulated-environment → Environment rigor checklist); frozen splits with sealed holdout and hash-bound artifacts ([`skills/optimize-workload/SKILL.md`](../skills/optimize-workload/SKILL.md) → Refusal Gate, Split Rules); contamination-safe selection in [`skills/curate-trajectories/SKILL.md`](../skills/curate-trajectories/SKILL.md) |
@@ -30,7 +30,7 @@ and WebArena's string-matching validators were exploitable.
 
 ## Reporting
 
-| ABC item | Understudy mechanism |
+| ABC item | Orchestra mechanism |
 | --- | --- |
 | Open, reproducible harness | Local auditable artifacts (`harness.json`, `metric.json`, `splits.json`, `baseline.json`) with provenance and SHA-256 hash chains; per-row `understudy.eval_result.v1` evidence |
 | Contamination prevention & update plan | Frozen splits with deterministic seeds/row ids and a "no holdout mutation" contract; contaminated results are marked and require a new split contract |

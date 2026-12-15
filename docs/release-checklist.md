@@ -52,5 +52,5 @@ strings are outside Orchestra's private-term policy; unpinned dependencies fail.
 
 ## Desktop release
 
-Understudy Desktop is deprecated and no longer released from this repository.
+Orchestra Desktop is deprecated and no longer released from this repository.
 See [`desktop-deprecation.md`](desktop-deprecation.md).

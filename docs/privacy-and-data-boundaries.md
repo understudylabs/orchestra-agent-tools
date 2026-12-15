@@ -1,6 +1,6 @@
 # Privacy And Data Boundaries
 
-Understudy Agent Tools are backend-agnostic. Desktop defaults to the strongest
+Orchestra Agent Tools are backend-agnostic. Desktop defaults to the strongest
 active model and managed cloud execution unless the user selects Local or a
 hard data constraint requires it.
 
@@ -49,7 +49,7 @@ permission to use them within the displayed workflow envelope.
 ## Desktop Dataset Analysis
 
 Dropping one supported dataset into Desktop is the explicit action that starts
-Understudy analysis through the active model shown in the model picker. Desktop decodes
+Orchestra analysis through the active model shown in the model picker. Desktop decodes
 the file locally first. Small datasets may be sent in full; larger text files
 and workbooks are reduced to a deterministic, context-bounded representation
 with field names and representative records. The UI streams the analysis stage
