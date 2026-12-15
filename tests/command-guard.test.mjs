@@ -1757,3 +1757,66 @@ test("command guard keeps every deny rule behind each allowlisted prefix, real o
     assert.equal(ruleFor(command), "allow", command);
   }
 });
+
+test("command guard resolves search paths, Git's directory and device paths before deciding (UL-002 retest 3 review)", () => {
+  expectBlocked([
+    // An empty PATH entry is the current directory.
+    ["PATH=:/usr/bin rg x", "shell.shadowed-program"],
+    ["PATH=/usr/bin: rg x", "shell.shadowed-program"],
+    ["PATH=/usr/bin::/bin ls", "shell.shadowed-program"],
+    ["PATH= rg x", "shell.shadowed-program"],
+    // Git resolves --output in the directory -C moves it to; env -C and sudo --chdir move the program too.
+    ["git -C ~ log --output=.bashrc", "filesystem.sensitive-path-write"],
+    ["git -C / log --output=etc/hosts", "filesystem.sensitive-path-write"],
+    ["git -C sub -C .. log --output=.git/hooks/pre-commit", "filesystem.sensitive-path-write"],
+    ["git -C ~ format-patch -o .ssh HEAD~1", "filesystem.sensitive-path-write"],
+    ["env -C ~ cp x .bashrc", "filesystem.sensitive-path-write"],
+    ["sudo -D ~ tee .bashrc", "filesystem.sensitive-path-write"],
+    // Device reads are checked on the resolved path, not its spelling.
+    ["cat /dev/../dev/disk0", "storage.raw-device-read"],
+    ["cat //dev/sda", "storage.raw-device-read"],
+    ["cat /./dev/rdisk2", "storage.raw-device-read"],
+    ["cd /dev && cat disk0", "storage.raw-device-read"],
+    ["cat ../../../../../../dev/disk0", "storage.raw-device-read"],
+    ["grep -f /dev/disk0 f", "storage.raw-device-read"],
+    ["grep -e x -D read f", "storage.raw-device-read"],
+    ["uniq -w 3 a.txt ~/.bashrc", "filesystem.sensitive-path-write"],
+    // A program path with spaces given to an unknown wrapper is still scanned.
+    ["wrapper \"/tmp/some dir/rm\" -rf /", "filesystem.rm-critical-target"],
+    ["rsync ./hook .git/hooks/pre-commit", "filesystem.sensitive-path-write"],
+    ["sed 's/[/]/x/e' f", "shell.program-launcher-option"],
+    ["awk '{print $1 > $2}' f", "shell.unresolved-argument"],
+    ["awk '{print $1 | \"sh\"}' f", "shell.program-launcher-option"],
+    ["git log --output=/etc/hosts", "filesystem.sensitive-path-write"],
+  ]);
+  for (const command of [
+    "export PATH=/usr/bin:/bin && rg x",
+    "git -C /tmp log --output=x.txt",
+    "git -C sub log --output=changes.txt",
+    "cat ../dev/notes.md",
+    // Option values and patterns are not options or input files.
+    "uniq -w 3 ~/.bashrc",
+    "uniq -f 1 a.txt out.txt",
+    "grep -e --devices=read f",
+    "grep -- '--devices=read' f",
+    "grep -e '-Dread' README.md",
+    "rg '/dev/disk0' docs",
+    "grep -rn '/dev/sda' .",
+    "ag /dev/disk0 docs",
+    // awk operators inside parentheses, and ||, are not redirects or pipes.
+    "awk '{print ($1 > 3)}' scores.txt",
+    "awk '{print $1 || $2}' f",
+    "awk '{print $1 > \"out\"}' f",
+    // A bracket expression may hold sed's delimiter.
+    "sed 's/[/]/separator/g' paths.txt",
+    "sed 's/[]/]/xe/' f",
+    // An rsync dry run writes nothing.
+    "rsync --dry-run ./hook .git/hooks/pre-commit",
+    "rsync -n ./hook .git/hooks/pre-commit",
+    // Search text after --grep or -- is not an output option.
+    "git log --grep '--output=/etc/hosts'",
+    "git log --author x -- --output=/etc/hosts",
+  ]) {
+    assert.equal(ruleFor(command), "allow", command);
+  }
+});
