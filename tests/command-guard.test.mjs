@@ -1197,6 +1197,54 @@ test("command guard checks statements piped into database clients and empty uplo
   }
 });
 
+test("command guard reads the whole WHERE predicate, outside literals and subqueries", () => {
+  expectBlocked([
+    [`psql -c "UPDATE notes SET body = 'WHERE to send invoices'"`, "database.destructive-ddl"],
+    [`psql -c "UPDATE t SET x = (SELECT y FROM u WHERE u.id = 1)"`, "database.destructive-ddl"],
+    [`psql -c "DELETE FROM t WHERE (1=1)"`, "database.destructive-ddl"],
+    [`psql -c "DELETE FROM t WHERE id = 5 OR (true AND 1=1)"`, "database.destructive-ddl"],
+    [`psql -c "DELETE FROM t WHERE 'a' = 'a'"`, "database.destructive-ddl"],
+    [`psql -c "DELETE FROM t -- WHERE id = 5"`, "database.destructive-ddl"],
+  ]);
+  for (const command of [
+    `psql -c 'DELETE FROM t WHERE 1=1 AND id=5'`,
+    `psql -c "UPDATE users SET active = false WHERE true AND id = 5"`,
+    `psql -c "DELETE FROM users WHERE name IS NOT NULL"`,
+    `psql -c "DELETE FROM t WHERE (id = 5 AND true)"`,
+    `psql -c "DELETE FROM t WHERE 'a' = 'b'"`,
+    `psql -c "INSERT INTO log VALUES ('DELETE FROM users')"`,
+  ]) {
+    assert.equal(ruleFor(command), "allow", command);
+  }
+});
+
+test("command guard passes a pipe's input into nested shells", () => {
+  for (const command of ["echo data | sh -c 'cat > out.txt'", "echo data | ssh host 'tee out.txt'", "echo data | bash -c \"tee out.txt\""]) {
+    assert.equal(ruleFor(command), "allow", command);
+  }
+  expectBlocked([
+    ["sh -c 'cat > out.txt'", "filesystem.destroy-data"],
+    ["find . -exec sh -c ': > \"$1\"' _ {} \\;", "filesystem.destroy-data"],
+  ]);
+});
+
+test("command guard does not read file operands or resource names as commands", () => {
+  for (const command of [
+    "cp scripts/shred backup/",
+    "gcloud compute instances describe delete-worker",
+    "gcloud run services describe delete-svc",
+    "aws s3api get-object --bucket b --key delete-me out",
+    "az storage blob upload --name delete.txt -c c -f a",
+  ]) {
+    assert.equal(ruleFor(command), "allow", command);
+  }
+  expectBlocked([
+    ["gcloud run services delete svc", "cloud.delete-resource"],
+    ["gh run delete 123", "cloud.delete-resource"],
+    ["aws logs delete-log-group --log-group-name g", "cloud.delete-resource"],
+  ]);
+});
+
 test("command guard refuses, quickly, commands too large or deeply wrapped to review", () => {
   for (const command of [
     `foo ${"ssh ".repeat(3000)}`,

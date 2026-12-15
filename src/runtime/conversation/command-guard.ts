@@ -404,6 +404,14 @@ const DESTRUCTIVE_VERBS = new Set([
   "truncate",
 ]);
 
+/** Command words that end a CLI's command path: the words after them are resource names and values. */
+const TERMINAL_VERBS = new Set([
+  "list", "ls", "get", "describe", "show", "view", "cat", "read", "info", "status", "inspect", "create", "put",
+  "update", "edit", "patch", "exec", "start", "stop", "restart", "scale", "plan", "validate", "fmt", "upload",
+  "download", "wait", "watch", "search", "query", "tail", "ssh", "open", "login", "logout", "whoami", "version", "help",
+  "diff", "explain", "top", "attach", "cp", "copy", "output", "preview", "test", "check", "lookup", "browse",
+]);
+
 type DeleteCli = {
   /** How many leading command words to read (`aws s3api delete-bucket` reads 2: `s3api delete-bucket`). */
   depth: number;
@@ -490,20 +498,97 @@ const SQL_CLIENTS = new Set([
   "wrangler", "turso", "supabase", "pscale",
 ]);
 
-/** A WHERE clause that matches every row (`WHERE 1=1`, `WHERE true`, `OR 1=1`, `WHERE id = id`). */
-const TAUTOLOGY = String.raw`(?:\(\s*)*(?:1\s*=\s*1|'([^']*)'\s*=\s*'\1'|(\w+)\s*=\s*\2\b|true\b|1\b(?!\s*[<>=!])|not\s+false\b|\w+\s+is\s+not\s+null\b)`;
+/**
+ * Replaces SQL string literals with placeholders (equal literals get equal
+ * placeholders, so `'a' = 'a'` stays recognisable) and removes comments, so
+ * keywords inside quoted text are not read as SQL.
+ */
+function maskSqlLiterals(text: string): string {
+  const literals = new Map<string, number>();
+  return text
+    .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ")
+    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, (literal) => {
+      if (!literals.has(literal)) literals.set(literal, literals.size);
+      return `${literal[0]}${literals.get(literal)}${literal[0]}`;
+    });
+}
+
+/** Splits an expression on a keyword (AND / OR) outside parentheses. */
+function splitTopLevel(expression: string, keyword: "AND" | "OR"): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const pattern = new RegExp(String.raw`[()]|\b${keyword}\b`, "gi");
+  for (const match of expression.matchAll(pattern)) {
+    if (match[0] === "(") depth += 1;
+    else if (match[0] === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0) {
+      parts.push(expression.slice(start, match.index));
+      start = (match.index ?? 0) + match[0].length;
+    }
+  }
+  parts.push(expression.slice(start));
+  return parts;
+}
+
+/** Removes parentheses that wrap the whole expression. */
+function unwrapParens(expression: string): string {
+  let value = expression.trim();
+  while (value.startsWith("(") && value.endsWith(")")) {
+    let depth = 0;
+    let wraps = true;
+    for (let i = 0; i < value.length; i += 1) {
+      if (value[i] === "(") depth += 1;
+      else if (value[i] === ")") depth -= 1;
+      if (depth === 0 && i < value.length - 1) {
+        wraps = false;
+        break;
+      }
+    }
+    if (!wraps) break;
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+/**
+ * True when a WHERE predicate matches every row: one OR branch whose AND
+ * terms are all always true (`1=1`, `true`, `1`, `NOT false`, `x = x`,
+ * `'a' = 'a'`). `true AND id = 5` is still a filter.
+ */
+function matchesEveryRow(predicate: string): boolean {
+  return splitTopLevel(predicate, "OR").some((branch) =>
+    splitTopLevel(branch, "AND").every((term) => {
+      const value = unwrapParens(term);
+      if (/\b(?:AND|OR)\b/i.test(value)) return matchesEveryRow(value);
+      return /^(?:1\s*=\s*1|true|1|not\s+false|(['"]\d+['"])\s*=\s*\1|([A-Za-z_][\w.]*)\s*=\s*\2)$/i.test(value);
+    }),
+  );
+}
 
 /** True when SQL, Redis or MongoDB text drops, truncates, flushes, or deletes or updates every row. */
 function destructiveStatement(text: string): boolean {
-  if (/\bDROP\s+[A-Za-z]/i.test(text) || /\bTRUNCATE\s+(?:TABLE\s+)?[\w"`[]/i.test(text) || /\bFLUSH(?:ALL|DB)\b/i.test(text)) return true;
   if (/\.drop(?:Database)?\s*\(|\.(?:deleteMany|remove|updateMany)\s*\(\s*\{\s*\}/.test(text)) return true;
-  for (const statement of text.split(";")) {
-    if (!/\bDELETE\s+FROM\s+[\w."`[\]]+|\bUPDATE\s+[\w."`[\]]+\s+SET\b/i.test(statement)) continue;
-    const where = /\bWHERE\b([\s\S]*)$/i.exec(statement);
-    if (!where) return true;
-    if (new RegExp(String.raw`^\s*${TAUTOLOGY}`, "i").test(where[1]) || new RegExp(String.raw`\bOR\s+${TAUTOLOGY}`, "i").test(where[1])) {
-      return true;
+  const sql = maskSqlLiterals(text);
+  if (/\bDROP\s+[A-Za-z]/i.test(sql) || /\bTRUNCATE\s+(?:TABLE\s+)?[\w"`[]/i.test(sql) || /\bFLUSH(?:ALL|DB)\b/i.test(sql)) return true;
+  for (const statement of sql.split(";")) {
+    const target = /\bDELETE\s+FROM\s+[\w."`[\]]+|\bUPDATE\s+[\w."`[\]]+\s+SET\b/i.exec(statement);
+    if (!target) continue;
+    // The statement's own WHERE, outside parentheses (a subquery's WHERE does not filter the outer statement).
+    const rest = statement.slice((target.index ?? 0) + target[0].length);
+    let depth = 0;
+    let where = -1;
+    for (const match of rest.matchAll(/[()]|\bWHERE\b/gi)) {
+      if (match[0] === "(") depth += 1;
+      else if (match[0] === ")") depth = Math.max(0, depth - 1);
+      else if (depth === 0) {
+        where = (match.index ?? 0) + match[0].length;
+        break;
+      }
     }
+    if (where === -1) return true;
+    const predicate = rest.slice(where).split(/\b(?:RETURNING|ORDER\s+BY|LIMIT)\b/i)[0];
+    if (matchesEveryRow(predicate)) return true;
   }
   return false;
 }
@@ -549,9 +634,16 @@ const SUBCOMMAND_PROGRAMS = new Set([
   "gradle", "make", "just", "task", "rake", "mix", "docker", "podman", "docker-compose", "nerdctl", "systemctl",
   "launchctl", "tmux", "screen", "nix", "asdf", "mise", "rustup", "nvm", "volta", "sdk",
 ]);
-/** Programs whose arguments are names to look up or documentation, never a command to run. */
-const LOOKUP_PROGRAMS = new Set([
+/**
+ * Programs whose arguments are names to look up, documentation, or files and
+ * data, never a command to run: `cp scripts/shred backup/` copies a file.
+ */
+const NON_RUNNING_PROGRAMS = new Set([
   "man", "which", "type", "whatis", "apropos", "info", "tldr", "help", "whereis", "hash", "complete", "compgen",
+  "cp", "mv", "install", "ln", "rsync", "scp", "rm", "unlink", "rmdir", "truncate", "dd", "tee", "touch", "mkdir", "chmod",
+  "chown", "chgrp", "tar", "zip", "unzip", "gzip", "gunzip", "xz", "zstd", "bzip2", "sed", "awk", "sort", "uniq", "diff",
+  "cmp", "file", "stat", "du", "df", "less", "more", "open", "code", "vim", "vi", "nano", "readlink", "md5sum", "shasum",
+  "sha256sum", "base64", "xxd", "jq", "yq", "fallocate", "shred", "wipe", "srm", "chattr", "setfacl", "mktemp",
 ]);
 
 /** Builtins whose `NAME=value` arguments are assignments, which the shell does not split or glob. */
@@ -903,6 +995,9 @@ class Analysis {
   /** Whether standard input of the pipeline stage being checked is empty (the agent's own input is). */
   private pipeStdinEmpty = true;
 
+  /** Whether the script being checked starts with empty standard input: the agent's input, or the enclosing command's. */
+  private scriptStdinEmpty = true;
+
   /** Whether standard input of the command being checked is empty, after its own redirects. */
   private stdinEmpty = false;
 
@@ -937,14 +1032,16 @@ class Analysis {
     if (this.overBudget(Math.ceil(text.length / 16))) return;
     this.extraTexts.push(text);
     const cwds = this.cwds;
-    const stdin = [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty] as const;
+    const stdin = [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty, this.scriptStdinEmpty] as const;
+    // `echo data | sh -c 'cat > f'`: the nested script reads the enclosing command's input.
+    this.scriptStdinEmpty = this.stdinEmpty;
     try {
       this.script(parseShell(text, 0, depth), depth, false);
     } catch (error) {
       this.add(parseFailureRule(error));
     } finally {
       if (!sameShell) this.cwds = cwds;
-      [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty] = stdin;
+      [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty, this.scriptStdinEmpty] = stdin;
     }
   }
 
@@ -977,7 +1074,7 @@ class Analysis {
       const upstreamText: string[] = [];
       let upstreamEncoded = false;
       const pipelineNames = pipeline.commands.map((command, stage) => {
-        this.pipeStdinEmpty = stage === 0 || upstreamEmpty;
+        this.pipeStdinEmpty = stage === 0 ? this.scriptStdinEmpty : upstreamEmpty;
         const stageNames = this.command(command, depth, topLevel);
         upstreamEmpty = this.lastOutputEmpty;
         // `echo 'DELETE FROM users' | psql`: statements piped into a database client.
@@ -1015,10 +1112,13 @@ class Analysis {
   /** Checks a command or process substitution, which runs in its own subshell. */
   private substitution(sub: ShellScript, depth: number): Set<string> {
     const cwds = this.cwds;
+    const stdin = [this.stdinEmpty, this.scriptStdinEmpty] as const;
+    this.scriptStdinEmpty = this.stdinEmpty;
     try {
       return this.script(sub, depth + 1, false);
     } finally {
       this.cwds = cwds;
+      [this.stdinEmpty, this.scriptStdinEmpty] = stdin;
     }
   }
 
@@ -1031,6 +1131,7 @@ class Analysis {
       else if (redirect.op === "<<<") stdinEmpty = (redirect.target?.value ?? "") === "";
       else if (redirect.op === "<" || redirect.op === "<>") stdinEmpty = redirect.target?.value === "/dev/null";
     }
+    this.stdinEmpty = stdinEmpty;
     this.lastReadsStdin = false;
     this.interpreterReadsStdin = false;
     const wordFetches: boolean[] = [];
@@ -1298,7 +1399,7 @@ class Analysis {
       this.programRules(name, args, depth);
       if (!this.isTextOnly(name, args)) textOnly = false;
       // An unknown wrapper (`caffeinate`, `docker exec c`, `npx`) may run a program named in its arguments.
-      if (!this.scanning && !textOnly && !LOOKUP_PROGRAMS.has(name)) this.scanArguments(name, args, depth);
+      if (!this.scanning && !textOnly && !NON_RUNNING_PROGRAMS.has(name)) this.scanArguments(name, args, depth);
       return { names, runner: name, runnerIndex: index, textOnly };
     }
     this.add("shell.excessive-nesting");
@@ -1775,8 +1876,10 @@ class Analysis {
             }
           }
           if (INTERPRETER_DESTRUCTIVE_CALL.test(text.join("\n"))) this.add("interpreter.destructive-call");
-          // SQL run through a driver (`sqlite3.connect(...).execute("DELETE FROM t")`).
-          if (destructiveStatement(text.join("\n"))) this.add("database.destructive-ddl");
+          // SQL run through a driver (`sqlite3.connect(...).execute("DELETE FROM t")`) sits in the code's string literals.
+          const code = text.join("\n");
+          const literals = [...code.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+          if ([code, ...literals].some(destructiveStatement)) this.add("database.destructive-ddl");
         }
     }
   }
@@ -2279,6 +2382,8 @@ function commandPath(args: string[], cli: DeleteCli): string[] {
     }
     if (!/^[A-Za-z][A-Za-z0-9]*(?:[-_:.][A-Za-z0-9]+)*$/.test(arg)) break;
     path.push(arg.toLowerCase());
+    // `instances describe delete-worker`: what follows a read or other non-destructive verb is a resource name.
+    if (TERMINAL_VERBS.has(arg.toLowerCase().split(/[-_:.]/)[0])) break;
   }
   return path;
 }
