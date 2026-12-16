@@ -13,6 +13,16 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [0.11.0] — 2026-12-15
+
+### Added
+
+- Run `orchestra workflows init optimize-workload` to generate a Vercel Workflow and a zero-cost synthetic example in a TypeScript app. The recipe compares models on the same dev rows, runs bounded GEPA prompt optimization if needed, and returns a candidate for review. It leaves holdout and production routes untouched. See the [setup and local restart guide](https://github.com/understudylabs/orchestra-agent-tools/blob/v0.11.0/docs/optimize-workload-workflow.md) for connecting your own adapters (#592).
+
+### Fixed
+
+- GEPA now marks spend as unknown when a parallel branch interrupts an evaluation that already started and has no cost receipt. The workflow stops for reconciliation (#592).
+
 ## [0.10.21] — 2026-12-15
 
 ### Fixed
