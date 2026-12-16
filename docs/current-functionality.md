@@ -37,7 +37,7 @@ orchestra workloads update classify --capture off
 orchestra workloads route <workload-id> --project-id <project-id> --model-id glm-5.1 --traffic-pct 10
 orchestra workloads route <workload-id> --project-id <project-id> --clear
 orchestra gateway health
-orchestra gateway probe --provider anthropic --project rehearsal --workload classify
+orchestra gateway probe --provider anthropic --workload classify
 orchestra reporting summary --window 7d --group-by workload
 orchestra reporting usage --project rehearsal --window 7d --group-by workload,day
 orchestra reporting workload-status --project rehearsal --window 24h

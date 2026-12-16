@@ -29,7 +29,7 @@ function codexSettings(session: Session): [string, string][] {
   const url = new URL(session.gateway_url);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw new Error("Codex requires an HTTPS gateway without URL credentials, query or fragment.");
   const base = session.gateway_url.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
-  const headers = { "x-understudy-project": session.project, "x-understudy-workload": session.workload,
+  const headers = { "x-understudy-workload": session.workload,
     "x-understudy-environment": session.environment, "x-understudy-session-id": session.session_id,
     "x-understudy-tags": JSON.stringify({ harness: "codex", run_id: session.session_id, repository: session.repository, branch: session.branch, base_commit: session.base_commit }) };
   return Object.entries({
@@ -104,7 +104,7 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
 export function registerCodexCommand(program: Command) {
   program.command("codex").description("Run an isolated Codex session through Orchestra's native Responses gateway.")
     .option("--org <id>", "Organization credential")
-    .option("--project <slug>", "Gateway project (required for new sessions)")
+    .option("--project <slug>", "Project slug for session reporting (required for new sessions)")
     .option("--workload <name>", "Gateway workload (required for new sessions)")
     .option("--environment <environment>", "test or production (required for new sessions)")
     .option("--model <id>", "Native OpenAI model (required for new sessions)")

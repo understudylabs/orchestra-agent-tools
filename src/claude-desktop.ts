@@ -40,8 +40,8 @@ export function desktopProfile(config: ClaudeNativeConfig, models: string[], cli
   };
 }
 function desktopHeaders(config: ClaudeNativeConfig) {
-  return { "x-understudy-environment": config.environment, "x-understudy-project": config.project,
-    "x-understudy-workload": config.workload, "x-understudy-tags": JSON.stringify({ harness: "claude-desktop" }) };
+  return { "x-understudy-environment": config.environment, "x-understudy-workload": config.workload,
+    "x-understudy-tags": JSON.stringify({ harness: "claude-desktop" }) };
 }
 export function desktopCredential(paths = desktopPaths()) {
   const state = State.parse(read(paths.state));

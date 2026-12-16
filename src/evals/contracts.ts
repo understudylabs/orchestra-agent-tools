@@ -16,12 +16,6 @@ export const CatalogSelectionSchema = z.object({
   requires_structured_output: z.boolean(),
 });
 
-export const CohortSelectionSchema = z.object({
-  source: z.literal("explicit_capture_references"),
-  description: z.string().min(1).max(1000).optional(),
-  sampling_seed: z.string().min(1).max(200).optional(),
-});
-
 export const CatalogItemSchema = z.object({
   capture_key: z.string(),
   request_id: z.string(),
@@ -39,31 +33,6 @@ export const CatalogItemSchema = z.object({
 export const CatalogResponseSchema = z.object({
   captures: z.array(CatalogItemSchema),
   selection: CatalogSelectionSchema,
-});
-
-export const CohortSchema = z.object({
-  id: z.string(),
-  org_id: z.string(),
-  project_id: z.string(),
-  workload_id: z.string(),
-  name: z.string().min(1).max(120),
-  operation_id: z.string().uuid().nullable().optional(),
-  selection: CohortSelectionSchema,
-  capture_count: z.number().int().positive(),
-  cohort_sha256: Sha256Schema,
-  created_at: z.string(),
-}).passthrough();
-
-export const CohortExportSchema = z.object({
-  export_id: z.string(),
-  cohort_id: z.string(),
-  cohort_sha256: Sha256Schema,
-  expires_at: z.string().datetime(),
-  captures: z.array(z.object({
-    request_id: z.string(),
-    content_sha256: Sha256Schema,
-    url: z.string().url(),
-  })).min(1).max(500),
 });
 
 export const WorkloadCaptureExportScopeSchema = z.object({
@@ -117,8 +86,6 @@ export const EvalBuildIdentitySchema = z.object({
 
 export type CatalogItem = z.infer<typeof CatalogItemSchema>;
 export type CatalogResponse = z.infer<typeof CatalogResponseSchema>;
-export type Cohort = z.infer<typeof CohortSchema>;
-export type CohortExport = z.infer<typeof CohortExportSchema>;
 export type EvalBuildIdentity = z.infer<typeof EvalBuildIdentitySchema>;
 export type WorkloadCaptureExportScope = z.infer<typeof WorkloadCaptureExportScopeSchema>;
 export type WorkloadSourceRow = z.infer<typeof WorkloadSourceRowSchema>;

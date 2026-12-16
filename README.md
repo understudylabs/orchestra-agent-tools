@@ -304,7 +304,7 @@ orchestra login --code 123456             # completes sign-in (non-TTY shells)
 orchestra doctor --hosted
 orchestra workloads list
 orchestra workloads create classify --capture
-orchestra gateway probe --provider anthropic --project rehearsal --workload classify
+orchestra gateway probe --provider anthropic --workload classify
 orchestra captures list --project rehearsal --workload classify
 orchestra captures list --project rehearsal --workload classify --from 2026-06-07T10:14:00Z --to 2026-06-07T10:16:00Z --json
 orchestra captures export --request-ids-file request-ids.txt --project rehearsal --out .understudy/capture-batch --include-payload --yes
@@ -403,7 +403,7 @@ doctor
 login
 logout
 status
-projects
+projects (deprecated: workloads belong to your organization)
 keys
 models
 workloads

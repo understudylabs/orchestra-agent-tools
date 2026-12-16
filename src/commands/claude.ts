@@ -69,7 +69,6 @@ export function claudeEnvironment(env: NodeJS.ProcessEnv, session: Session, toke
   result.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   result.ANTHROPIC_CUSTOM_HEADERS = [
     `x-understudy-environment: ${session.environment}`,
-    `x-understudy-project: ${session.project}`,
     `x-understudy-workload: ${session.workload}`,
     `x-understudy-session-id: ${session.session_id}`,
     ...(session.traceparent ? [`traceparent: ${session.traceparent}`] : []),
@@ -82,7 +81,7 @@ export function registerClaudeCommand(program: Command): void {
   program.command("claude")
     .description("Run Claude Code through Orchestra with persistent Git attribution.")
     .option("--org <id>", "Organization credential")
-    .option("--project <slug>", "Gateway project slug (required for a new session)")
+    .option("--project <slug>", "Project slug for session reporting (required for a new session)")
     .option("--workload <name>", "Gateway workload (required for a new session)")
     .option("--environment <environment>", "test or production (required for a new session)")
     .option("--resume <session-id>", "Resume an Orchestra-managed Claude session")

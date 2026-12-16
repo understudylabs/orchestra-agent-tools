@@ -5,6 +5,7 @@ const session={version:1,session_id:'11111111-1111-4111-8111-111111111111',root:
 test('Codex configuration uses native Responses, attribution and env credentials',()=>{
  const text=codexConfig(session);
  for(const expected of ['wire_api = "responses"','requires_openai_auth = false','supports_websockets = false','enable_request_compression = false','x-understudy-environment" = "test"','x-understudy-session-id','/v1"'])assert.ok(text.includes(expected));
+ assert.ok(text.includes('x-understudy-workload" = "codex"')&&!text.includes('x-understudy-project'));
  assert.ok(codexConfig({...session,gateway_url:'https://gateway.example.com/v1/'}).includes('base_url = "https://gateway.example.com/v1"'));
  assert.throws(()=>codexConfig({...session,gateway_url:'https://user:pass@gateway.example.com'}),/HTTPS/);
  assert.throws(()=>codexConfig({...session,gateway_url:'http://gateway.example.com'}),/HTTPS/);

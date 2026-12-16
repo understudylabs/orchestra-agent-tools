@@ -13,6 +13,20 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [Unreleased]
+
+### Removed
+
+- `orchestra evals create`, `orchestra evals cohort create` and `orchestra evals cohort export`. The hosted cohort service they called has been retired, so they could only fail. Use `orchestra evals build` to download a workload day for a local eval. `orchestra evals catalog` and `orchestra evals publish` are unchanged.
+
+### Changed
+
+- The CLI no longer sends `x-understudy-project` next to a workload name. Workload names now resolve across your whole organization. This covers `gateway probe --workload`, the supervision tiebreaker, and the gateway settings that `orchestra claude`, `orchestra codex` and Claude Desktop setup generate. The gateway still accepts the header, so existing configurations keep working and are not rewritten.
+
+### Deprecated
+
+- `orchestra projects`. Workloads now belong to your organization. The commands still work and print a one-line notice on stderr. Commands that take `--project` today keep accepting it until they move to organization-wide routes. `gateway probe --project` is sent only when no `--workload` is given.
+
 ## [0.11.1] — 2026-12-16
 
 ### Fixed
