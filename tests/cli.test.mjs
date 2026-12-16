@@ -180,14 +180,6 @@ async function withHostedFixture(fn) {
     transientCaptureFailures: new Map([["req_retry", 1]]),
     unavailableCaptureIds: new Set(),
     captureAuthorizationFailure: false,
-    evalCaptureFailures: 0,
-    evalCaptureDelayMs: 0,
-    evalCohortDropResponses: 0,
-    evalCohorts: [],
-    evalCaptureUrl: null,
-    evalCaptureDeclaredLength: null,
-    evalExportCohortSha: "a".repeat(64),
-    evalExportExpiries: [],
     rawExportPages: new Map(),
     rawCaptureFailures: 0,
     rawCaptureUnavailableIndexes: new Set(),
@@ -613,56 +605,6 @@ async function withHostedFixture(fn) {
           requires_structured_output: url.searchParams.get("requires_structured_output") === "true",
         },
       });
-    }
-    if (req.method === "GET" && url.pathname === `${evalBase}/eval-cohorts`) {
-      return send(200, { eval_cohorts: state.evalCohorts });
-    }
-    if (req.method === "POST" && url.pathname === `${evalBase}/eval-cohorts`) {
-      const existing = body.operation_id
-        ? state.evalCohorts.find((entry) => entry.operation_id === body.operation_id)
-        : null;
-      if (existing) return send(200, existing);
-      const cohort = {
-        id: "evc_123",
-        org_id: "org_1",
-        project_id: "proj_1",
-        workload_id: "usp_classify",
-        operation_id: body.operation_id ?? null,
-        name: body.name,
-        selection: body.selection,
-        capture_count: body.captures.length,
-        cohort_sha256: "a".repeat(64),
-        created_at: "2026-06-07T01:00:00Z",
-      };
-      state.evalCohorts.push(cohort);
-      if (state.evalCohortDropResponses > 0) {
-        state.evalCohortDropResponses -= 1;
-        return res.destroy();
-      }
-      return send(201, cohort);
-    }
-    if (req.method === "POST" && url.pathname === `${evalBase}/eval-cohorts/evc_123/export`) {
-      return send(201, {
-        export_id: "eve_123",
-        cohort_id: "evc_123",
-        cohort_sha256: state.evalExportCohortSha,
-        expires_at: state.evalExportExpiries.shift() ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-        captures: [{ request_id: "req_123", content_sha256: rawCaptureSha, url: state.evalCaptureUrl ?? `${gatewayUrl}/eval-capture-req_123` }],
-      });
-    }
-    if (req.method === "GET" && url.pathname === "/eval-capture-req_123") {
-      if (state.evalCaptureDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, state.evalCaptureDelayMs));
-      }
-      if (state.evalCaptureFailures > 0) {
-        state.evalCaptureFailures -= 1;
-        return send(503, { message: "synthetic eval capture failure" });
-      }
-      return sendBytes(200, rawCapture, state.evalCaptureDeclaredLength === null ? {} : { "content-length": String(state.evalCaptureDeclaredLength) });
-    }
-    if (req.method === "GET" && url.pathname === "/eval-capture-redirect") {
-      res.writeHead(302, { location: `${gatewayUrl}/eval-capture-req_123` });
-      return res.end();
     }
     if (req.method === "POST" && (url.pathname === "/v1/messages" || url.pathname === "/v1/chat/completions")) {
       if (body?.model === "fixture-error") {
@@ -4223,85 +4165,18 @@ class ChainOfThought(Predict):
     });
   });
 
-  it("selects, freezes, and materializes a workload-scoped eval cohort", async () => {
-    await withHostedFixture(async ({ home, repo, requests }) => {
-      const env = { HOME: home, USERPROFILE: home };
-      const catalogPath = join(repo, ".understudy", "evals", "catalog.json");
-      const catalog = await runWithEnvAsync([
-        "--json", "evals", "catalog", "--project", "rehearsal", "--workload", "classify",
-        "--from", "2026-06-01T00:00:00Z", "--to", "2026-06-08T00:00:00Z",
-        "--limit", "50", "--seed", "fixture-july", "--requires-tools", "--out", catalogPath,
-      ], env, repo);
-      assert.equal(catalog.status, 0, catalog.stderr);
-      assert.doesNotMatch(catalog.stdout, /SECRET_PROMPT|SECRET_COMPLETION/);
-      assert.equal(JSON.parse(catalog.stdout).captures[0].request_id, "req_123");
-      assert.doesNotMatch(readFileSync(catalogPath, "utf8"), /SECRET_PROMPT|SECRET_COMPLETION/);
-
-      const create = await runWithEnvAsync([
-        "--json", "evals", "cohort", "create", "--project", "rehearsal", "--workload", "classify",
-        "--from-catalog", catalogPath, "--name", "fixture-july",
-      ], env, repo);
-      assert.equal(create.status, 0, create.stderr);
-      assert.equal(JSON.parse(create.stdout).cohort.id, "evc_123");
-      const createRequest = requests.find((entry) => entry.path.endsWith("/eval-cohorts") && entry.method === "POST");
-      assert.equal(createRequest.body.captures[0].request_id, "req_123");
-      assert.equal(createRequest.body.selection.sampling_seed, "fixture-july");
-
-      const blocked = await runWithEnvAsync([
-        "evals", "cohort", "export", "evc_123", "--project", "rehearsal", "--workload", "classify",
-        "--out", join(repo, ".understudy", "evals", "evc_123"),
-      ], env, repo);
-      assert.notEqual(blocked.status, 0);
-      assert.match(blocked.stderr, /Re-run with --yes/);
-
-      const outputDir = join(repo, ".understudy", "evals", "evc_123");
-      const exported = await runWithEnvAsync([
-        "--json", "evals", "cohort", "export", "evc_123", "--project", "rehearsal", "--workload", "classify",
-        "--out", outputDir, "--yes",
-      ], env, repo);
-      assert.equal(exported.status, 0, exported.stderr);
-      assert.match(readFileSync(join(outputDir, "req_123.jsonl"), "utf8"), /SECRET_PROMPT/);
-      const manifest = JSON.parse(readFileSync(join(outputDir, "cohort-manifest.json"), "utf8"));
-      assert.equal(manifest.cohort_id, "evc_123");
-      assert.equal(manifest.privacy.local_only, true);
-      assert.doesNotMatch(JSON.stringify(manifest), /https?:\/\//);
-    });
-  });
-
-  it("creates and downloads a recent eval cohort in one command", async () => {
-    await withHostedFixture(async ({ home, repo, requests }) => {
-      const env = { HOME: home, USERPROFILE: home };
-      const outputDir = join(repo, ".understudy", "evals", "model-parity");
-      const created = await runWithEnvAsync([
-        "--json", "evals", "create", "--project", "rehearsal", "--workload", "classify",
-        "--last", "7d", "--name", "model-parity", "--out", outputDir, "--yes",
-      ], env, repo);
-      assert.equal(created.status, 0, created.stderr);
-      const payload = JSON.parse(created.stdout);
-      assert.equal(payload.cohort.id, "evc_123");
-      assert.equal(payload.materialized.count, 1);
-      assert.match(readFileSync(join(outputDir, "req_123.jsonl"), "utf8"), /SECRET_PROMPT/);
-      assert.doesNotMatch(created.stdout, /SECRET_PROMPT|SECRET_COMPLETION/);
-
-      const catalogRequest = requests.find((entry) => entry.path.includes("eval-capture-catalog"));
-      const catalogUrl = new URL(`http://fixture${catalogRequest.path}${catalogRequest.search}`);
-      const windowMs = Date.parse(catalogUrl.searchParams.get("to")) - Date.parse(catalogUrl.searchParams.get("from"));
-      assert.equal(windowMs, 7 * 24 * 60 * 60 * 1000);
-
-      const blocked = await runWithEnvAsync([
-        "--json", "evals", "create", "--project", "rehearsal", "--workload", "classify",
-        "--name", "blocked",
-      ], env, repo);
-      assert.notEqual(blocked.status, 0);
-      assert.match(blocked.stderr, /JSON mode cannot prompt/);
-    });
-  });
-
-  it("recommends raw-day eval building and labels cohort creation legacy", () => {
+  it("recommends raw-day eval building and no longer offers hosted cohorts", () => {
     const help = run(["evals", "--help"]);
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /build \[options\]\s+Recommended:[\s\S]*raw workload day/i);
-    assert.match(help.stdout, /create \[options\]\s+Legacy:[\s\S]*cohort/i);
+    assert.match(help.stdout, /catalog \[options\]/);
+    assert.match(help.stdout, /publish \[options\]/);
+    assert.doesNotMatch(help.stdout, /^\s+(create|cohort)\b/m);
+    for (const removed of [["evals", "create"], ["evals", "cohort", "create"], ["evals", "cohort", "export", "evc_1"]]) {
+      const result = run(removed);
+      assert.notEqual(result.status, 0, removed.join(" "));
+      assert.match(result.stderr, /unknown command/);
+    }
   });
 
   it("builds a v2 eval project from the generic one-day raw trace export", async () => {
@@ -4480,50 +4355,19 @@ class ChainOfThought(Predict):
     });
   });
 
-  it("rejects unsafe eval exports and never leaves partial payloads", async () => {
-    await withHostedFixture(async ({ home, repo, requests, state, gatewayUrl }) => {
+  it("keeps projects working while marking them deprecated", async () => {
+    const help = run(["projects", "--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /Deprecated: workloads now belong to your organization/);
+
+    await withHostedFixture(async ({ home, repo }) => {
       const env = { HOME: home, USERPROFILE: home };
-      const exportArgs = (out) => [
-        "--json", "evals", "cohort", "export", "evc_123", "--project", "rehearsal", "--workload", "classify",
-        "--out", out, "--yes",
-      ];
-
-      state.evalCaptureUrl = "http://169.254.169.254/latest/meta-data";
-      const untrustedOut = join(repo, ".understudy", "evals", "untrusted-export");
-      const untrusted = await runWithEnvAsync(exportArgs(untrustedOut), env, repo);
-      assert.notEqual(untrusted.status, 0);
-      assert.match(untrusted.stderr, /untrusted origin/);
-      assert.equal(existsSync(untrustedOut), false);
-
-      state.evalCaptureUrl = `${gatewayUrl}/eval-capture-redirect`;
-      const redirectOut = join(repo, ".understudy", "evals", "redirect-export");
-      const redirected = await runWithEnvAsync(exportArgs(redirectOut), env, repo);
-      assert.notEqual(redirected.status, 0);
-      assert.equal(existsSync(redirectOut), false, "redirect failures retain no partial files");
-
-      state.evalCaptureUrl = null;
-      state.evalCaptureDeclaredLength = 16 * 1024 * 1024 + 1;
-      const oversizedOut = join(repo, ".understudy", "evals", "oversized-export");
-      const oversized = await runWithEnvAsync(exportArgs(oversizedOut), env, repo);
-      assert.notEqual(oversized.status, 0);
-      assert.match(oversized.stderr, /local download limit/);
-      assert.equal(existsSync(oversizedOut), false);
-
-      state.evalCaptureDeclaredLength = null;
-      state.evalExportExpiries.push(
-        new Date(Date.now() + 30_000).toISOString(),
-        new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-      );
-      const refreshedOut = join(repo, ".understudy", "evals", "refreshed-export");
-      const exportsBeforeRefresh = requests.filter((entry) => entry.path.endsWith("/export") && entry.method === "POST").length;
-      const refreshed = await runWithEnvAsync(exportArgs(refreshedOut), env, repo);
-      assert.equal(refreshed.status, 0, refreshed.stderr);
-      assert.equal(
-        requests.filter((entry) => entry.path.endsWith("/export") && entry.method === "POST").length - exportsBeforeRefresh,
-        2,
-        "an export near expiry is refreshed for the same frozen cohort before download",
-      );
-
+      const listed = await runWithEnvAsync(["--json", "projects", "list"], env, repo);
+      assert.equal(listed.status, 0, listed.stderr);
+      assert.equal(JSON.parse(listed.stdout).projects[0].slug, "rehearsal");
+      const notices = listed.stderr.split("\n").filter((line) => /projects are deprecated/.test(line));
+      assert.equal(notices.length, 1, listed.stderr);
+      assert.match(notices[0], /workloads now belong to your organization/);
     });
   });
 
@@ -4543,12 +4387,20 @@ class ChainOfThought(Predict):
       assert.equal(anthropicRequest.path, "/v1/messages");
       assert.equal(anthropicRequest.headers["x-api-key"], "sk_test_org");
       assert.equal(anthropicRequest.headers["x-understudy-upstream-key"], "provider_secret_value");
-      assert.equal(anthropicRequest.headers["x-understudy-project"], "rehearsal");
+      // Workload names resolve across the organization, so the deprecated
+      // project header is not sent alongside a workload.
+      assert.equal(anthropicRequest.headers["x-understudy-project"], undefined);
+      assert.equal(anthropicPayload.project, null);
       assert.equal(anthropicRequest.headers["x-understudy-workload"], "classify");
       assert.equal(anthropicRequest.headers["x-understudy-tags"], "{\"env\":\"test\"}");
       // Probes stream by default — non-streaming gateway calls risk the edge's
       // ~125s first-byte 524 cutoff.
       assert.equal(anthropicRequest.body.stream, true);
+
+      const projectOnly = await runWithEnvAsync(["--json", "gateway", "probe", "--provider", "anthropic", "--project", "rehearsal"], env, repo);
+      assert.equal(projectOnly.status, 0, projectOnly.stderr);
+      assert.equal(requests.at(-1).headers["x-understudy-project"], "rehearsal");
+      assert.equal(requests.at(-1).headers["x-understudy-workload"], undefined);
 
       const openai = await runWithEnvAsync(["--json", "gateway", "probe", "--provider", "openai"], env, repo);
       assert.equal(openai.status, 0, openai.stderr);

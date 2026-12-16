@@ -403,7 +403,7 @@ doctor
 login
 logout
 status
-projects
+projects (deprecated: workloads belong to your organization)
 keys
 models
 workloads

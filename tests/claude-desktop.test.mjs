@@ -19,6 +19,7 @@ test('Desktop setup and reconfiguration preserve other profiles and restore orig
  assert.equal(desktopStatus(paths).active,true); assert.equal(desktopStatus(paths).verified,false);
  const profile=JSON.parse(readFileSync(join(paths.library,first.id+'.json')));
  assert.equal(profile.inferenceCustomHeaders['x-understudy-workload'],'other');
+ assert.equal(profile.inferenceCustomHeaders['x-understudy-project'],undefined);
  assert.equal(profile.inferenceCredentialKind,'helper-script');
  assert.equal(JSON.stringify(profile).includes('api_key'),false);
  removeDesktop(paths);

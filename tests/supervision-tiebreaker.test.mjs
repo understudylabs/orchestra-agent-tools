@@ -144,9 +144,11 @@ test("analysis requires explicit consent before any remote request", async () =>
 test("analysis verifies the served model, caches private evidence, and records judge feedback", async () => {
   let calls = 0;
   let requestBody;
+  let requestHeaders;
   const fetchImpl = async (_url, init) => {
     calls += 1;
     requestBody = JSON.parse(init.body);
+    requestHeaders = init.headers;
     return new Response(JSON.stringify({
       model: "zai-org/glm-5.2",
       choices: [{ message: { content: JSON.stringify({
@@ -180,6 +182,8 @@ test("analysis verifies the served model, caches private evidence, and records j
   assert.equal(fresh.served_model, "zai-org/glm-5.2");
   assert.equal(fresh.prompt_tokens, 123);
   assert.equal(calls, 1);
+  assert.equal(requestHeaders["x-understudy-workload"], "supervision-judge");
+  assert.equal(requestHeaders["x-understudy-project"], undefined);
   const sent = requestBody.messages.at(-1).content;
   assert.doesNotMatch(sent, /teacher output/);
   assert.doesNotMatch(sent, /must stay local/);

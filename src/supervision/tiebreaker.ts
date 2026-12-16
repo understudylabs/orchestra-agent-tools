@@ -372,7 +372,6 @@ async function callGateway(
       authorization: `Bearer ${auth.token}`,
       "content-type": "application/json",
       accept: "application/json",
-      "x-understudy-project": route.project,
       "x-understudy-workload": route.workload,
     },
     body: JSON.stringify({

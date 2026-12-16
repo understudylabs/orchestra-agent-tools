@@ -182,8 +182,8 @@ models by public id.
    fixed, while adapting endpoint and parameter names to each model using
    [model compatibility](references/model-compatibility.md). Record those
    adaptations; do not change prompts or tool permissions to make an arm pass.
-   Send `x-understudy-project` and `x-understudy-workload` on
-   every request so the run does not accidentally use the org default workload.
+   Send `x-understudy-workload` on every request so the run does not
+   accidentally use the org default workload.
 
 4. Record the legibility headers for every row: `x-understudy-mode`,
    `x-understudy-route`, and `x-understudy-effective-model`. Treat rows where the
@@ -231,10 +231,12 @@ comparing a workload's quality and cost across the split.
    iterate over listed catalog ids in the request body.
 
    **Selecting the workload per request.** The gateway resolves which workload's
-   route serves a request from two optional headers: `x-understudy-project`
-   (project slug) and `x-understudy-workload` (workload name). Absent headers
-   fall back to the org's default workload — whose route may rewrite the model.
-   A bench harness should always send both headers and **never assume
+   route serves a request from the optional `x-understudy-workload` header
+   (workload name), looked up across the whole organization. An absent header
+   falls back to the org's default workload — whose route may rewrite the model.
+   The older `x-understudy-project` header is still accepted, so existing
+   configurations keep working, but new setups should not send it.
+   A bench harness should always send the workload header and **never assume
    requested == served**: read the canonical legibility headers the gateway
    returns on every response — `x-understudy-mode` (managed/byo),
    `x-understudy-route` (`primary` / `understudy` / `fallback`), and

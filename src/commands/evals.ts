@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { confirm } from "@inquirer/prompts";
 import { Command } from "commander";
@@ -13,19 +13,7 @@ import {
   ensureUnderstudyGitExcluded,
   pathExists,
 } from "../evals/build-state.js";
-import {
-  CatalogItemSchema,
-  CatalogResponseSchema,
-  CohortExportSchema,
-  CohortSchema,
-  type CatalogItem,
-} from "../evals/contracts.js";
-import {
-  assertEquivalentExport,
-  assertExportLineage,
-  downloadExport,
-  EXPORT_EXPIRES_SECONDS,
-} from "../evals/materialize.js";
+import { CatalogResponseSchema } from "../evals/contracts.js";
 import { request } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
 import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
@@ -55,30 +43,7 @@ interface CatalogOpts extends WorkloadOpts {
   requiresStructuredOutput?: boolean;
   out?: string;
 }
-interface CohortCreateOpts extends WorkloadOpts {
-  fromCatalog: string;
-  name: string;
-  description?: string;
-}
-interface CohortExportOpts extends WorkloadOpts {
-  out: string;
-  yes?: boolean;
-}
-interface GuidedCreateOpts extends WorkloadOpts {
-  name: string;
-  description?: string;
-  last: string;
-  limit: string;
-  seed: string;
-  requestedModel?: string;
-  servedModel?: string;
-  statusCode?: string;
-  requiresTools?: boolean;
-  requiresStructuredOutput?: boolean;
-  out?: string;
-  download: boolean;
-  yes?: boolean;
-}
+
 interface BuildOpts extends WorkloadOpts {
   name: string;
   last?: string;
@@ -115,17 +80,6 @@ export function registerEvalsCommand(program: Command): void {
       await runAction(this, () => runBuild(this, opts));
     });
 
-  addWorkloadOptions(addRecentSelectionOptions(
-    evals.command("create").description("Legacy: create a sampled hosted cohort; use `evals build` for coding-agent eval authoring."),
-    "Cohort name.",
-  )
-    .option("--out <directory>", "Destination directory (default: .understudy/evals/<name>).")
-    .option("--no-download", "Freeze the cohort without downloading trace bodies.")
-    .option("--yes", "Approve freezing and local trace download without prompting."))
-    .action(async function (this: Command, opts: GuidedCreateOpts) {
-      await runAction(this, () => runGuidedCreate(this, opts));
-    });
-
   evals.command("check")
     .description("Check a locally authored eval, its verifier fixtures, and artifact hashes without a model call.")
     .option("--project <directory>", "Eval project directory containing eval-project.json.", ".")
@@ -157,24 +111,6 @@ export function registerEvalsCommand(program: Command): void {
     .option("--out <path>", "Also write the redacted catalog to a local JSON file."))
     .action(async function (this: Command, opts: CatalogOpts) {
       await runAction(this, () => runCatalog(this, opts));
-    });
-
-  const cohort = evals.command("cohort").description("Create or materialize immutable cohorts.");
-  addWorkloadOptions(cohort.command("create")
-    .description("Freeze an exact cohort from a saved redacted catalog.")
-    .requiredOption("--from-catalog <path>", "Catalog JSON written by `orchestra evals catalog --out`.")
-    .requiredOption("--name <name>", "Cohort name.")
-    .option("--description <text>", "Why these captures were selected."))
-    .action(async function (this: Command, opts: CohortCreateOpts) {
-      await runAction(this, () => runCohortCreate(this, opts));
-    });
-
-  addWorkloadOptions(cohort.command("export <cohort-id>")
-    .description("Download one frozen cohort to a local gitignored directory.")
-    .requiredOption("--out <directory>", "Destination directory under .understudy/.")
-    .option("--yes", "Confirm files may contain prompts, completions, and tool payloads."))
-    .action(async function (this: Command, cohortId: string, opts: CohortExportOpts) {
-      await runAction(this, () => runCohortExport(this, cohortId, opts));
     });
 }
 
@@ -258,87 +194,11 @@ function addWorkloadOptions(command: Command): Command {
     .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
 }
 
-function addRecentSelectionOptions(command: Command, nameDescription: string): Command {
-  return command
-    .requiredOption("--name <name>", nameDescription)
-    .option("--description <text>", "Why these captures were selected.")
-    .option("--last <duration>", "Recent window, such as 14d or 12h (max 31d).", "14d")
-    .option("--limit <n>", "Candidate limit, max 100.", "50")
-    .option("--seed <seed>", "Deterministic sample seed.", "understudy-eval-catalog-v1")
-    .option("--requested-model <id>", "Filter by requested model.")
-    .option("--served-model <id>", "Filter by served model.")
-    .option("--status-code <code>", "Filter by HTTP status code.")
-    .option("--requires-tools", "Require a trace containing tools.")
-    .option("--requires-structured-output", "Require structured output.");
-}
-
 async function resolveContext(opts: WorkloadOpts) {
   const auth = resolveOrgScope(opts);
   const workload = await resolveWorkload(auth, opts.workload);
   const base = orgWorkloadsPath(auth.orgId, workload.id);
   return { auth, workload, base };
-}
-
-async function runGuidedCreate(cmd: Command, opts: GuidedCreateOpts): Promise<void> {
-  if (isJsonMode(cmd) && !opts.yes) {
-    throw new Error("JSON mode cannot prompt. Re-run with --yes to approve freezing and local trace download.");
-  }
-  const windowMs = parseDuration(opts.last);
-  const to = new Date();
-  const from = new Date(to.getTime() - windowMs);
-  const catalog = await fetchCatalog(opts, from.toISOString(), to.toISOString());
-  if (catalog.response.captures.length === 0) {
-    throw new Error(`No eligible captures found for ${catalog.workload.name} in the last ${opts.last}.`);
-  }
-
-  if (!isJsonMode(cmd)) {
-    printCatalogSummary(catalog.workload.name, catalog.response.captures);
-  }
-  if (!opts.yes) {
-    const approved = await confirm({
-      message: `Freeze these ${catalog.response.captures.length} captures as “${opts.name}”?`,
-      default: true,
-    });
-    if (!approved) throw new Error("Cohort creation cancelled.");
-  }
-
-  const cohort = await createCohort(catalog, opts.name, opts.description);
-  let materialized: Awaited<ReturnType<typeof materializeCohort>> | undefined;
-  let shouldDownload = opts.download;
-  if (shouldDownload) {
-    if (!opts.yes) {
-      shouldDownload = await confirm({
-        message: "Download trace bodies locally? They may contain prompts, completions, and tool payloads.",
-        default: false,
-      });
-    }
-  }
-  if (shouldDownload) {
-    materialized = await materializeCohort(
-      catalog,
-      cohort.id,
-      cohort.cohort_sha256,
-      opts.out ?? join(".understudy", "evals", safeFileStem(opts.name)),
-      cohort.capture_count,
-    );
-  }
-
-  const payload = {
-    ok: true,
-    project_id: catalog.workload.project_id,
-    workload_id: catalog.workload.id,
-    selection: catalog.response.selection,
-    cohort,
-    materialized,
-  };
-  if (isJsonMode(cmd)) process.stdout.write(`${JSON.stringify(payload)}\n`);
-  else {
-    process.stdout.write(`${kleur.green("✓")} Froze cohort ${cohort.id} (${cohort.capture_count} captures).\n`);
-    if (materialized) {
-      process.stdout.write(`${kleur.green("✓")} Materialized verified traces at ${materialized.output}\n`);
-      process.stdout.write(`${kleur.yellow("warning")}: files may contain prompts, completions, or tool payloads\n`);
-    }
-  }
 }
 
 async function runBuild(cmd: Command, opts: BuildOpts): Promise<void> {
@@ -470,58 +330,6 @@ async function fetchCatalog(opts: Omit<CatalogOpts, "from" | "to">, from: string
   return { auth, workload, base, response: response.data };
 }
 
-async function createCohort(
-  context: Awaited<ReturnType<typeof fetchCatalog>>,
-  name: string,
-  description?: string,
-) {
-  const response = await request({
-    url: `${context.base}/eval-cohorts`, method: "POST", orgId: context.auth.orgId,
-    signal: AbortSignal.timeout(60_000),
-    body: {
-      name,
-      selection: { source: "explicit_capture_references", description, sampling_seed: context.response.selection.sample_seed },
-      captures: context.response.captures.map(({ capture_key, request_id, content_sha256 }) => ({ capture_key, request_id, content_sha256 })),
-    },
-  }, CohortSchema);
-  return response.data;
-}
-
-async function materializeCohort(
-  context: Awaited<ReturnType<typeof resolveContext>>,
-  cohortId: string,
-  expectedCohortSha256: string,
-  out: string,
-  expectedCaptureCount: number,
-) {
-  const createExport = async () => {
-    const response = await request(
-      {
-        url: `${context.base}/eval-cohorts/${encodeURIComponent(cohortId)}/export`,
-        method: "POST",
-        body: { expires_seconds: EXPORT_EXPIRES_SECONDS },
-        orgId: context.auth.orgId,
-        signal: AbortSignal.timeout(60_000),
-      },
-      CohortExportSchema,
-    );
-    assertExportLineage(response.data, cohortId, expectedCohortSha256);
-    if (response.data.captures.length !== expectedCaptureCount) {
-      throw new Error(`Cohort export count ${response.data.captures.length} does not match frozen cohort count ${expectedCaptureCount}.`);
-    }
-    return response.data;
-  };
-  const exportData = await createExport();
-  return downloadExport(exportData, context.workload.id, out, context.auth.gatewayUrl, createExport);
-}
-
-function printCatalogSummary(workloadName: string, captures: CatalogItem[]): void {
-  const models = new Set(captures.map((capture) => capture.served_model));
-  const errors = captures.filter((capture) => capture.status_code >= 400).length;
-  const tools = captures.filter((capture) => capture.has_tools).length;
-  process.stdout.write(`Found ${captures.length} eligible captures for ${workloadName}: ${models.size} served model(s), ${errors} error(s), ${tools} with tools.\n`);
-}
-
 async function runCatalog(cmd: Command, opts: CatalogOpts): Promise<void> {
   const { workload, response } = await fetchCatalog(
     opts,
@@ -541,68 +349,6 @@ async function runCatalog(cmd: Command, opts: CatalogOpts): Promise<void> {
   } else {
     process.stdout.write(`${kleur.green("✓")} Found ${payload.captures.length} eligible captures for ${workload.name}.\n`);
     if (opts.out) process.stdout.write(`Saved redacted catalog: ${resolve(opts.out)}\n`);
-  }
-}
-
-async function runCohortCreate(cmd: Command, opts: CohortCreateOpts): Promise<void> {
-  const catalog = CatalogResponseSchema.parse(JSON.parse(readFileSync(opts.fromCatalog, "utf8")));
-  if (catalog.captures.length === 0) throw new Error("The saved catalog has no captures to freeze.");
-  const { auth, workload, base } = await resolveContext(opts);
-  const response = await request(
-    {
-      url: `${base}/eval-cohorts`,
-      method: "POST",
-      orgId: auth.orgId,
-      body: {
-        name: opts.name,
-        selection: {
-          source: "explicit_capture_references",
-          description: opts.description,
-          sampling_seed: catalog.selection.sample_seed,
-        },
-        captures: catalog.captures.map((capture) => ({
-          capture_key: capture.capture_key,
-          request_id: capture.request_id,
-          content_sha256: capture.content_sha256,
-        })),
-      },
-    },
-    CohortSchema,
-  );
-  const payload = { ok: true, project_id: workload.project_id, workload_id: workload.id, cohort: response.data };
-  if (isJsonMode(cmd)) process.stdout.write(`${JSON.stringify(payload)}\n`);
-  else process.stdout.write(`${kleur.green("✓")} Froze cohort ${response.data.id} (${response.data.capture_count} captures, sha256=${response.data.cohort_sha256}).\n`);
-}
-
-async function runCohortExport(cmd: Command, cohortId: string, opts: CohortExportOpts): Promise<void> {
-  if (!opts.yes) {
-    throw new Error("Cohort files may contain prompts/completions. Re-run with --yes to download them locally.");
-  }
-  const { auth, workload, base } = await resolveContext(opts);
-  const createExport = async () => {
-    const response = await request(
-      {
-        url: `${base}/eval-cohorts/${encodeURIComponent(cohortId)}/export`,
-        method: "POST",
-        body: { expires_seconds: EXPORT_EXPIRES_SECONDS },
-        orgId: auth.orgId,
-        signal: AbortSignal.timeout(60_000),
-      },
-      CohortExportSchema,
-    );
-    if (response.data.cohort_id !== cohortId) throw new Error(`Cohort export lineage does not match requested cohort ${cohortId}.`);
-    return response.data;
-  };
-  const firstExport = await createExport();
-  const payload = await downloadExport(firstExport, workload.id, opts.out, auth.gatewayUrl, async () => {
-    const refreshed = await createExport();
-    assertEquivalentExport(firstExport, refreshed);
-    return refreshed;
-  });
-  if (isJsonMode(cmd)) process.stdout.write(`${JSON.stringify({ ok: true, ...payload })}\n`);
-  else {
-    process.stdout.write(`${kleur.green("✓")} Materialized ${payload.count} frozen captures at ${payload.output}\n`);
-    process.stdout.write(`${kleur.yellow("warning")}: files may contain prompts, completions, or tool payloads\n`);
   }
 }
 
@@ -642,17 +388,6 @@ function validateStatusCode(value?: string): void {
   if (!Number.isInteger(status) || status < 100 || status > 599) {
     throw new Error(`Expected --status-code between 100 and 599, got: ${value}`);
   }
-}
-
-function parseDuration(value: string): number {
-  const match = /^(\d+)(h|d)$/.exec(value);
-  if (!match) throw new Error("--last must be a duration such as 12h or 14d.");
-  const amount = Number(match[1]);
-  const durationMs = amount * (match[2] === "d" ? 86_400_000 : 3_600_000);
-  if (amount < 1 || durationMs > 31 * 86_400_000) {
-    throw new Error("--last must be between 1h and 31d.");
-  }
-  return durationMs;
 }
 
 function parseBoundedInteger(name: string, value: string, minimum: number, maximum: number): number {
