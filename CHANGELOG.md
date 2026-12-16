@@ -13,6 +13,18 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [0.11.1] — 2026-12-16
+
+### Fixed
+
+- The command guard closes four more gaps by effect, the same way 0.10.21 did for destructive commands (#591):
+  - Tool options that run another program: `rg --hostname-bin` and `rg --pre` (both forms), and the same kind of option in other tools (`ag`/`ack --pager`, `man -P`, `zip -TT`, `rsync -e` other than plain `ssh`, `ssh -o ProxyCommand`, editor command flags, and environment variables such as `GIT_SSH_COMMAND` or `LD_PRELOAD`).
+  - Shadowed programs: a trusted reader such as `rg`, `grep` or `git` run from an untrusted path (`/tmp/rg`, `./rg`), or by bare name after `PATH` or another search path is changed on the same line (including empty `PATH` entries). Writing a trusted tool's name into a program directory is refused too. New rule `shell.shadowed-program`.
+  - Writes into Git's executable configuration: `.git/config`, `.git/hooks/*`, `.git/info/attributes` and other `.git` control files, by redirection, copy, move, link or `git config` of a key that runs a program (including `core.hooksPath`). `git -C`, `--git-dir` and `GIT_DIR` pointing elsewhere are followed or refused.
+  - Raw device reads: `grep --devices=read`/`-D read` and reads of disk devices under `/dev`, checked on the resolved path. New rule `storage.raw-device-read`.
+- `git log --output=<file>` and other output options are decided like any other write, in the directory `git -C` moves to.
+- Search patterns, `uniq -w`, `awk` comparisons, `sed` bracket expressions, `rsync` dry runs and `git log --grep` are read by role, so everyday commands that look like the refused forms still work.
+
 ## [0.11.0] — 2026-12-15
 
 ### Added
