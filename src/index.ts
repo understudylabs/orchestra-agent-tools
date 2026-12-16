@@ -67,6 +67,7 @@ import { registerStatusCommand } from "./commands/status.js";
 import { registerInstrumentCommand } from "./commands/instrument.js";
 import { registerOptimizeWorkloadCommand } from "./commands/optimize-workload.js";
 import { registerWorkloadsCommand } from "./commands/workloads.js";
+import { registerWorkflowsCommand } from "./commands/workflows.js";
 import { registerExperimentsCommands, registerNextCommand } from "./commands/experiments.js";
 import { daemonStatus } from "./internal/daemon.js";
 import { readCliVersion, readManifestVersions } from "./internal/version.js";
@@ -962,6 +963,7 @@ export function buildProgram(): Command {
   registerReportingCommand(program);
   registerBillingCommand(program);
   registerWorkloadsCommand(program);
+  registerWorkflowsCommand(program);
   registerCapturesCommand(program);
   registerTracesCommand(program);
   registerEvalsCommand(program);

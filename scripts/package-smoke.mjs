@@ -34,6 +34,10 @@ const forbiddenMemberParts = [
 
 const requiredPackageMembers = [
   "dist/bin.js",
+  "dist/workflows/recipe.js",
+  "dist/workflows/optimize-workload.js",
+  "runtime-assets/workflows/optimize-workload/workflow.ts",
+  "runtime-assets/workflows/optimize-workload/workload.ts",
   ".agents/plugins/marketplace.json",
   ".codex-plugin/plugin.json",
   ".cursor-plugin/plugin.json",

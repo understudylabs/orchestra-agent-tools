@@ -18,7 +18,7 @@ const Binding = z.object({
   dev_sha256: Hash,
   holdout_sha256: Hash.nullable(),
 }).strict();
-const Fuse = z.object({
+export const Fuse = z.object({
   max_concurrency: z.number().int().positive(),
   max_metric_calls: z.number().int().positive(),
   max_spend_usd: z.number().nonnegative(),
@@ -27,7 +27,7 @@ const Fuse = z.object({
   max_episodes: z.number().int().positive(),
   max_reflections: z.number().int().nonnegative(),
 }).strict();
-const Row = z.object({ id: Id, split: z.enum(["train", "dev"]), family: Id, frozen: z.literal(false) }).strict();
+export const Row = z.object({ id: Id, split: z.enum(["train", "dev"]), family: Id, frozen: z.literal(false) }).strict();
 const Candidate = z.object({ candidate_id: Id, candidate_sha256: Hash }).strict();
 const ProtectedFamily = z.object({
   family: Id,
@@ -35,7 +35,7 @@ const ProtectedFamily = z.object({
   max_regression: z.number().min(0).max(1),
 }).strict();
 
-const BaselineInput = Binding.extend({
+export const BaselineInput = Binding.extend({
   schema_version: z.literal(BASELINE_FANOUT_SCHEMA),
   run_id: Id,
   workload_id: Id,
@@ -202,7 +202,7 @@ function summarizeCandidate(candidate: z.infer<typeof Candidate>, rows: z.infer<
   };
 }
 
-function protectedFamiliesPass(
+export function protectedFamiliesPass(
   candidate: CandidateResult,
   incumbent: CandidateResult,
   families: z.infer<typeof ProtectedFamily>[],
@@ -755,19 +755,23 @@ export async function runGepaHillclimb(args: {
       }
       const evaluationKey = sha256({ controller_sha256: controllerSha256, wave, branch, candidate_sha256: candidate.candidate_sha256, phase: "evaluate" });
       let rawEvaluation: GepaEvaluation | undefined;
+      let evaluationStarted = false;
       try {
         if (controller.signal.aborted) throw new Error(String(controller.signal.reason ?? "aborted"));
-        rawEvaluation = await beforeDeadline(() => args.evaluate({
-          candidate,
-          wave,
-          branch,
-          idempotency_key: evaluationKey,
-          signal: controller.signal,
-          dev_rows: input.dev_rows,
-          dev_sha256: input.dev_sha256,
-          verifier_calibration_sha256: input.verifier_calibration_sha256,
-          controller_sha256: controllerSha256,
-        }), controller, deadline);
+        rawEvaluation = await beforeDeadline(() => {
+          evaluationStarted = true;
+          return args.evaluate({
+            candidate,
+            wave,
+            branch,
+            idempotency_key: evaluationKey,
+            signal: controller.signal,
+            dev_rows: input.dev_rows,
+            dev_sha256: input.dev_sha256,
+            verifier_calibration_sha256: input.verifier_calibration_sha256,
+            controller_sha256: controllerSha256,
+          });
+        }, controller, deadline);
         const evaluation = await deriveGepaEvaluation(input, controllerSha256, candidate, wave, rawEvaluation, args.verifyEvaluationReceipt, controller, deadline);
         if (evaluation.cost_usd > input.fuse.max_cost_per_call_usd) {
           fatalReason ??= "evaluation_cost_reservation_exceeded";
@@ -778,9 +782,9 @@ export async function runGepaHillclimb(args: {
       } catch (error) {
         const timedOut = controller.signal.reason === "wallclock_exhausted" || String(error).includes("wallclock_exhausted");
         const hasCostReceipt = rawEvaluation !== undefined && Number.isFinite(rawEvaluation.cost_usd) && rawEvaluation.cost_usd >= 0;
-        const stoppedBeforeInvocation = rawEvaluation === undefined && controller.signal.aborted && fatalReason !== null && !timedOut;
         fatalReason ??= timedOut ? "wallclock_exhausted" : hasCostReceipt ? "invalid_evaluation_receipt" : "unreceipted_evaluation_exception";
-        if (!hasCostReceipt && !stoppedBeforeInvocation) spendComplete = false;
+        // A sibling may abort an in-flight evaluation after it was billed.
+        if (evaluationStarted && !hasCostReceipt) spendComplete = false;
         controller.abort(fatalReason);
         return { candidate, evaluation: {
           status: "failed" as const,
