@@ -56,6 +56,29 @@ npm --prefix tests/vercel-workflow ci --ignore-scripts
 npm --prefix tests/vercel-workflow test
 ```
 
+## Resume after a local server restart
+
+The SDK's [Local World](https://workflow-sdk.dev/docs/worlds/local)
+persists run history but keeps timers in memory. To restore pending waits
+on a single Next.js dev server, add this startup hook to `instrumentation.ts`
+beside `app/`. Merge it into `register` if your app already has one.
+
+```ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "development") {
+    const { getWorld } = await import("workflow/runtime");
+    const world = await getWorld();
+    await world.start?.();
+  }
+}
+```
+
+Start the example, save its run ID and stop the dev server during the wait.
+Restart with the same data directory and inspect the **original** run ID.
+Calling `startExample()` again creates a separate run. Keep one local
+worker per data directory. If the process exited during a provider call,
+reconcile that call before retrying.
+
 ## Connect a real workload
 
 Keep `workflow.ts` and replace the entire synthetic `workload.ts` module.
