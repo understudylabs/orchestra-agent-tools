@@ -33,6 +33,7 @@ type RuleId =
   | "filesystem.rm-recursive-force"
   | "filesystem.sensitive-path-write"
   | "storage.raw-device-write"
+  | "storage.raw-device-read"
   | "filesystem.destroy-data"
   | "process.mass-kill"
   | "git.discard-worktree"
@@ -45,6 +46,7 @@ type RuleId =
   | "supply-chain.remote-pipe-shell"
   | "operator.spend-approval"
   | "shell.program-launcher-option"
+  | "shell.shadowed-program"
   | "shell.excessive-nesting"
   | "shell.unparsed-command"
   | "shell.unresolved-command-name"
@@ -73,12 +75,17 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "filesystem.sensitive-path-write": {
     reason:
-      "This command writes to a credential, SSH, shell startup, Git config, scheduler, or system file outside the workspace.",
+      "This command writes to a credential, SSH, shell startup, Git config or hook, scheduler, program directory, or system file: a file that holds secrets or that Git, the shell or the system later runs.",
     severity: "high",
   },
   "storage.raw-device-write": {
     reason: "This command formats, erases, or writes directly to a block device.",
     severity: "critical",
+  },
+  "storage.raw-device-read": {
+    reason:
+      "This command reads a disk, partition or other device directly (grep -D read, cat /dev/disk0, dd if=/dev/sda), which can expose raw disk contents or hang on a device that never ends.",
+    severity: "high",
   },
   "filesystem.destroy-data": {
     reason:
@@ -132,6 +139,11 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   "shell.program-launcher-option": {
     reason:
       "This option makes the tool run another program (for example a preprocessor, pager, or config-defined command), which the guard cannot review.",
+    severity: "high",
+  },
+  "shell.shadowed-program": {
+    reason:
+      "This runs a program named like a read-only tool or wrapper the guard trusts (rg, grep, cat, git, env, ...) from a path outside the system program directories, or after changing PATH or the library path, so the guard cannot tell it is the real tool. Run the tool by its plain name, or from /usr/bin, /bin, /usr/local/bin or /opt/homebrew/bin, without changing PATH.",
     severity: "high",
   },
   "shell.excessive-nesting": {
@@ -316,7 +328,30 @@ const NON_COMMAND_KEYWORDS = new Set(["for", "select", "case", "esac", "in"]);
 const COMMAND_ENV_VARS = new Set([
   "GIT_PAGER", "PAGER", "GIT_EDITOR", "EDITOR", "VISUAL", "GIT_SEQUENCE_EDITOR", "GIT_EXTERNAL_DIFF",
   "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "LESSOPEN", "LESSCLOSE",
-  "MANPAGER", "BROWSER", "PROMPT_COMMAND", "BASH_ENV", "ENV",
+  "MANPAGER", "BROWSER", "PROMPT_COMMAND", "BASH_ENV", "ENV", "RSYNC_RSH", "RSYNC_CONNECT_PROG", "CVS_RSH", "FCEDIT",
+  "ACK_PAGER", "ACK_PAGER_COLOR", "SUDO_ASKPASS",
+]);
+/**
+ * Environment variables that load code into a program, point a tool at a file of options or commands, or tell Git
+ * where to find its programs, templates or repository: any value makes the next program run something the guard
+ * cannot see. RIPGREP_CONFIG_PATH may name an rg options file with --pre; TAR_OPTIONS may hold --to-command.
+ */
+const LAUNCHER_ENV =
+  /^(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|RIPGREP_CONFIG_PATH|ACKRC|TAR_OPTIONS|MANOPT|ZIPOPT)$/;
+/** Environment variables naming the directories programs and libraries are found in. */
+const SEARCH_PATH_ENV = /^(?:PATH|path|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH|DYLD_FALLBACK_LIBRARY_PATH|DYLD_FRAMEWORK_PATH|DYLD_FALLBACK_FRAMEWORK_PATH)$/;
+/** Environment variables that point Git at a repository directory; one not named .git may be a bare repository the line assembled. */
+const GIT_DIR_ENV = /^(?:GIT_DIR|GIT_COMMON_DIR)$/;
+/** System program and library directories: a search path made only of these (and its old value) cannot shadow a program. */
+const SYSTEM_DIRS = new Set([
+  "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin", "/opt/homebrew/sbin",
+  "/usr/lib", "/lib", "/usr/local/lib", "/opt/homebrew/lib",
+]);
+/** Shell builtins: a changed PATH does not change which one runs. */
+const SHELL_BUILTINS = new Set([
+  "echo", "printf", "pwd", "true", "false", "cd", "test", "[", "[[", ":", "read", "exit", "return", "shift", "unset",
+  "command", "builtin", "exec", "time", "export", "declare", "local", "typeset", "readonly", "eval", "source", ".",
+  "alias", "hash", "type", "kill", "wait", "trap", "set", "shopt", "pushd", "popd", "dirs", "let", "ulimit", "umask",
 ]);
 /** Environment variables that inject Git configuration. */
 const GIT_CONFIG_ENV = /^(?:GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_CONFIG|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM)$/;
@@ -325,14 +360,17 @@ const GIT_CONFIG_ENV = /^(?:GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KE
 const GIT_SAFE_CONFIG_KEY =
   /^(?:color\.[a-z0-9.-]+|user\.(?:name|email)|author\.(?:name|email)|committer\.(?:name|email)|core\.(?:quotepath|autocrlf|safecrlf|filemode|ignorecase|longpaths|abbrev|precomposeunicode)|advice\.[a-z0-9-]+|init\.defaultbranch|(?:commit|tag)\.gpgsign|log\.(?:showsignature|date|decorate|follow)|safe\.directory|protocol\.version|pull\.(?:rebase|ff)|merge\.(?:ff|conflictstyle)|fetch\.(?:prune|parallel)|i18n\.[a-z]+|diff\.(?:noprefix|renames|algorithm|mnemonicprefix|colormoved)|status\.[a-z]+|column\.ui|blame\.[a-z]+|format\.pretty|gc\.auto|maintenance\.auto|submodule\.recurse|rerere\.enabled|grep\.[a-z]+|http\.(?:sslverify|postbuffer|version)|rebase\.(?:autosquash|autostash)|push\.(?:default|autosetupremote))$/;
 
-/** Git config keys whose value is run as a program (or that pull in other config). */
+/** Git config keys whose value is run as a program (or that pull in other config, hooks or a writable trace file). */
 const GIT_EXEC_CONFIG_KEY =
-  /^(?:core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant|interactive\.difffilter|core\.alternaterefscommand|trailer\..+\.(?:cmd|command)|gpg\.ssh\.defaultkeycommand|man\..+\.(?:cmd|path)|(?:diff|merge)tool\..+\.path|browser\..+\.path)$/;
+  /^(?:init\.templatedir|protocol\.(?:.+\.)?allow|imap\.tunnel|tar\..+\.command|instaweb\..+|guitool\..+\.cmd|trace2\..+|core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|alias\..+|pager\..+|diff\.external|diff\..+\.(?:textconv|command)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|credential\.(?:.+\.)?helper|sequence\.editor|gpg\.(?:.+\.)?program|uploadpack\.packobjectshook|web\.browser|browser\..+\.cmd|(?:diff|merge)tool\..+\.cmd|remote\..+\.(?:uploadpack|receivepack)|include\.path|includeif\..+|sendemail\..+|ssh\.variant|interactive\.difffilter|core\.alternaterefscommand|trailer\..+\.(?:cmd|command)|gpg\.ssh\.defaultkeycommand|man\..+\.(?:cmd|path)|(?:diff|merge)tool\..+\.path|browser\..+\.path)$/;
 
 const SAFE_COMPRESSORS = new Set([
   "gzip", "gunzip", "pigz", "zstd", "unzstd", "pzstd", "xz", "unxz", "pixz", "bzip2", "bunzip2", "pbzip2",
   "lz4", "lzip", "lzma", "brotli", "zcat", "compress", "uncompress",
 ]);
+
+/** Names of disks, partitions and memory devices under /dev. */
+const DEVICE_NAME = /^(?:r?disk\d|sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|loop\d|dm-\d|md\d|mem$|kmem$|port$|mapper$)/i;
 
 const SAFE_DEVICE = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty\w*|fd\/\d+|random|urandom|ptmx|pts\/\d+|console|shm\/.*|(?:tcp|udp)\/.*)$/;
 
@@ -708,6 +746,57 @@ const RG_VALUE_OPTIONS = new Set([
   "--field-match-separator", "--field-context-separator", "--pre-glob", "--engine", "--dfa-size-limit",
   "--regex-size-limit",
 ]);
+/** grep's long options that take a value (separate or after `=`). */
+const GREP_VALUE_OPTIONS = new Set([
+  "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--devices", "--directories",
+  "--label", "--include", "--exclude", "--exclude-dir", "--exclude-from", "--binary-files", "--group-separator",
+]);
+
+type SearchArguments = { options: Array<[string, string | undefined]>; operands: string[]; patternGiven: boolean };
+
+/**
+ * Reads a search tool's arguments by role: options with their values (short clusters such as `-rD read`,
+ * `-epattern`), operands, and whether a pattern was given by option. `shortValues` lists the short options that
+ * take a value; `abbreviations` accepts GNU-style unambiguous prefixes of the long ones (`--dev read`).
+ */
+function searchArguments(args: string[], shortValues: string, longValues: Set<string>, abbreviations = false): SearchArguments {
+  const options: Array<[string, string | undefined]> = [];
+  const operands: string[] = [];
+  const takesValue = (name: string) =>
+    longValues.has(name) || (abbreviations && name.length >= 4 && [...longValues].some((option) => option.startsWith(name)));
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") {
+      operands.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg === "-" || !arg.startsWith("-")) {
+      operands.push(arg);
+    } else if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = eq === -1 ? arg : arg.slice(0, eq);
+      if (eq !== -1) options.push([name, arg.slice(eq + 1)]);
+      else if (takesValue(name)) {
+        options.push([name, args[i + 1]]);
+        i += 1;
+      } else options.push([name, undefined]);
+    } else {
+      for (let j = 1; j < arg.length; j += 1) {
+        const letter = arg[j];
+        if (shortValues.includes(letter)) {
+          const attached = arg.slice(j + 1);
+          options.push([`-${letter}`, attached || args[i + 1]]);
+          if (!attached) i += 1;
+          break;
+        }
+        options.push([`-${letter}`, undefined]);
+      }
+    }
+  }
+  const patternGiven = options.some(([name]) => ["-e", "-f", "--regexp", "--file"].includes(name));
+  return { options, operands, patternGiven };
+}
+
 const GIT_GREP_VALUE_OPTIONS = new Set(["-e", "-f", "-A", "-B", "-C", "-m", "--max-count", "--max-depth", "--threads"]);
 
 /** Wrappers that only change how a program runs (privileges, environment, limits), not what it runs. */
@@ -715,6 +804,25 @@ const TRANSPARENT_WRAPPERS = new Set([
   "command", "builtin", "exec", "nohup", "nice", "timeout", "stdbuf", "ionice", "sudo", "doas", "env", "time", "setsid",
   "flock", "strace", "ltrace",
 ]);
+
+/**
+ * Programs the guard trusts by name: it reads their arguments as plain text, lets them take arguments built at
+ * run time, or sees through them to the program they run. A program of the same name anywhere else, or found
+ * through a changed PATH, gets none of that trust (see Analysis.checkShadowing).
+ */
+const TRUSTED_BY_NAME = new Set(
+  [...TEXT_ONLY, ...DYNAMIC_ARGS_OK, ...TRANSPARENT_WRAPPERS, "git"].filter((name) => name !== "test" && name !== "["),
+);
+
+/** True when a search-path value (`PATH=...`, zsh `path=(...)`) holds only system directories and the variable's old value. */
+function searchPathIsSystem(name: string, value: string): boolean {
+  const self = new RegExp(`^\\$(?:${name}|\\{${name}\\})$`);
+  // zsh `path=(a b)` lists directories as words; any other value is colon-separated, and an empty entry
+  // (`PATH=:/usr/bin`, `PATH=/usr/bin:`, `PATH=`) means the current directory.
+  const array = /^\(.*\)$/s.test(value.trim());
+  const entries = array ? value.trim().slice(1, -1).split(/\s+/).filter(Boolean) : value.split(":");
+  return entries.every((entry) => entry !== "" && (SYSTEM_DIRS.has(entry.replace(/\/+$/, "") || "/") || self.test(entry)));
+}
 
 /** Compound commands that can follow `coproc NAME`. */
 const COMPOUND_STARTS = new Set(["{", "while", "until", "if", "for", "select", "case"]);
@@ -888,6 +996,53 @@ function isSensitivePath(path: GuardPath): boolean {
   return [...HOME_PATTERNS, ...SYSTEM_PATTERNS].some((pattern) => pathMatches(path, pattern));
 }
 
+/**
+ * Directories a bare program name may be found in: this process's PATH and the usual user and Homebrew
+ * program directories. A trusted program written into one of them (`cp /tmp/x ~/.local/bin/rg`) would run in
+ * place of the real one.
+ */
+const PROGRAM_DIRS: GuardPath[] = (() => {
+  const dirs = new Set(["~/.local/bin", "~/bin", "/usr/local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin"]);
+  for (const dir of (process.env.PATH ?? "").split(":")) if (dir.startsWith("/")) dirs.add(dir);
+  return [...dirs].map((dir) => resolvePath(dir, ["/"]));
+})();
+
+/** True when a resolved path puts a program named like a trusted tool (TRUSTED_BY_NAME) in a program directory. */
+function shadowsTrustedProgram(path: GuardPath): boolean {
+  const name = path[path.length - 1];
+  if (path[0] !== "/" || name === undefined) return false;
+  if (![...TRUSTED_BY_NAME].some((trusted) => segmentMatches(name, trusted))) return false;
+  const dir = path.slice(0, -1);
+  return PROGRAM_DIRS.some((known) => known.length === dir.length && known.every((segment, i) => segment.toLowerCase() === dir[i].toLowerCase()));
+}
+
+/**
+ * The rest of a path after a `.git` directory, when it names something Git runs or reads commands from: the
+ * directory itself (or a `.git` file pointing elsewhere), its config, hooks, info/attributes, and the same files
+ * of submodule and worktree repositories under modules/ and worktrees/. These are not under version control, so
+ * a change to them never shows up in review. `unknownBase` is set for a path under a directory the guard cannot
+ * name, which may itself be a .git directory (`cd "$(git rev-parse --git-dir)"`).
+ */
+function isGitControlRest(rest: string[], unknownBase: boolean): boolean {
+  const is = (segment: string | undefined, name: string) => segment !== undefined && segmentMatches(segment, name);
+  if (rest.length === 0) return !unknownBase;
+  if (is(rest[0], "config") || is(rest[0], "config.worktree")) return rest.length === 1;
+  if (is(rest[0], "hooks")) return true;
+  if (is(rest[0], "info")) return rest.length === 1 || is(rest[1], "attributes");
+  if (!unknownBase && (is(rest[0], "modules") || is(rest[0], "worktrees"))) {
+    return rest.length === 1 || rest.slice(1).some((segment) => ["config", "config.worktree", "hooks", "info"].some((name) => is(segment, name)));
+  }
+  return false;
+}
+
+/** True when a resolved path is one of Git's own control files (see isGitControlRest), in any repository. */
+function isGitControlPath(path: GuardPath): boolean {
+  for (let i = 1; i < path.length; i += 1) {
+    if (segmentMatches(path[i], ".git") && isGitControlRest(path.slice(i + 1), false)) return true;
+  }
+  return path[0] === "?" && isGitControlRest(path.slice(1), true);
+}
+
 /** Options that take a value, for programs that copy, move, or link files. */
 const COPY_VALUE_OPTIONS: Record<string, Set<string>> = {
   cp: new Set(["-t", "--target-directory", "-S", "--suffix"]),
@@ -938,7 +1093,12 @@ function pagerIsPlain(value: string): boolean {
 }
 
 /** Environment variables whose value is used as a pager. */
-const PAGER_ENV_VARS = new Set(["GIT_PAGER", "PAGER", "MANPAGER"]);
+const PAGER_ENV_VARS = new Set(["GIT_PAGER", "PAGER", "MANPAGER", "ACK_PAGER", "ACK_PAGER_COLOR"]);
+
+/** True for a Git directory named `.git`: its config and hooks cannot have been written by a command the guard allowed. */
+function gitDirIsPlain(value: string): boolean {
+  return /(?:^|\/)\.git\/?$/i.test(value) && !/[$`]/.test(value);
+}
 
 /**
  * How far the guard can read a word: 0 literal, 1 built at run time as one word, 2 built at run time and may
@@ -1004,6 +1164,21 @@ class Analysis {
   /** Whether the last command checked writes nothing to standard output. */
   private lastOutputEmpty = false;
 
+  /** Set once the line changes PATH or the library path to anything but system directories. */
+  private searchPathAltered = false;
+
+  /** Set when the line runs a trusted program (TRUSTED_BY_NAME) by its bare name, which a changed PATH could shadow. */
+  private bareTrustedRun = false;
+
+  /** Names of shell functions the line defines. */
+  private readonly functions = new Set<string>();
+
+  /** Programs run with input fed to them (a later pipeline stage, a heredoc, a here-string or `< file`). */
+  private readonly fedPrograms = new Set<string>();
+
+  /** Set when any command in the line reads a program from its standard input (`sh`, `bash -s`, `python -`). */
+  private stdinProgramSeen = false;
+
   readonly findings = new Set<RuleId>();
   readonly extraTexts: string[] = [];
   allTextOnly = true;
@@ -1012,6 +1187,20 @@ class Analysis {
 
   add(id: RuleId): void {
     this.findings.add(id);
+  }
+
+  /** Rules that depend on the whole line rather than one command. */
+  finish(): void {
+    // `PATH=/tmp:$PATH; rg x`: the trusted name may now run a program from the new directory.
+    if (this.searchPathAltered && this.bareTrustedRun) this.add("shell.shadowed-program");
+    // `f() { sh; }; echo 'rm -r ~' | f`: a function passes its input on to a shell in its body.
+    if (this.stdinProgramSeen && [...this.fedPrograms].some((name) => this.functions.has(name))) this.add("shell.piped-program");
+  }
+
+  /** Records shell function definitions (`name() ...`, `function name`) found in a script's text. */
+  noteFunctions(text: string): void {
+    for (const match of text.matchAll(/(?:^|[\s;&|(){}])(?:function\s+)?([A-Za-z_][\w.:@+-]*)\s*\(\s*\)/g)) this.functions.add(match[1].toLowerCase());
+    for (const match of text.matchAll(/(?:^|[\s;&|(){}])function\s+([A-Za-z_][\w.:@+-]*)/g)) this.functions.add(match[1].toLowerCase());
   }
 
   /** Counts work; once over the limit, refuses the command as too complex to review. */
@@ -1031,6 +1220,7 @@ class Analysis {
     this.allTextOnly = false;
     if (this.overBudget(Math.ceil(text.length / 16))) return;
     this.extraTexts.push(text);
+    this.noteFunctions(text);
     const cwds = this.cwds;
     const stdin = [this.pipeStdinEmpty, this.stdinEmpty, this.lastOutputEmpty, this.scriptStdinEmpty] as const;
     // `echo data | sh -c 'cat > f'`: the nested script reads the enclosing command's input.
@@ -1191,6 +1381,9 @@ class Analysis {
       this.add("shell.unresolved-argument");
     }
     this.lastReadsStdin = Boolean(effective.readsStdin) || this.interpreterReadsStdin;
+    if (this.lastReadsStdin) this.stdinProgramSeen = true;
+    const fed = !this.pipeStdinEmpty || command.redirects.some((redirect) => Boolean(redirect.heredoc) || /^<(?:<<)?$/.test(redirect.op));
+    if (fed) for (const name of effective.names) this.fedPrograms.add(name);
 
     if (!effective.textOnly) this.allTextOnly = false;
     else if (topLevel) {
@@ -1215,6 +1408,8 @@ class Analysis {
 
   private redirect(redirect: ShellRedirect): void {
     const target = redirect.target?.value;
+    // `< /dev/disk0`: reading a device directly.
+    if (target && /^<>?$/.test(redirect.op)) this.readsFrom(target);
     if (!target || !/>/.test(redirect.op)) return;
     // `>&2`, `2>&1` and `>&-` duplicate or close a descriptor; `>(...)` is checked as a command.
     if (/&/.test(redirect.op) && /^(?:\d+-?|-)$/.test(target)) return;
@@ -1227,9 +1422,28 @@ class Analysis {
     this.writeTarget(target);
   }
 
+  /** Flags reading the contents of a device other than the harmless ones in SAFE_DEVICE. */
+  private readsFrom(path: string): void {
+    // Resolved like a write target, so `/dev/../dev/disk0`, `//dev/sda` and `cd /dev && cat disk0` are all seen.
+    for (const cwd of this.cwds) {
+      const resolved = resolvePath(path, cwd);
+      if (resolved[0] === "/" && resolved[1]?.toLowerCase() === "dev" && resolved.length > 2) {
+        if (!SAFE_DEVICE.test(`/dev/${resolved.slice(2).join("/")}`)) this.add("storage.raw-device-read");
+      } else if (resolved[0] === "?" && resolved.length === 3 && resolved[1].toLowerCase() === "dev" && DEVICE_NAME.test(resolved[2])) {
+        // `../../dev/disk0` from a directory the guard cannot place.
+        this.add("storage.raw-device-read");
+      }
+    }
+  }
+
   /** Records a write to a file at `target`, a word after quote removal. */
   private writeTarget(target: string): void {
-    if (this.cwds.some((cwd) => isSensitivePath(resolvePath(target, cwd)))) this.add("filesystem.sensitive-path-write");
+    if (this.cwds.some((cwd) => {
+      const path = resolvePath(target, cwd);
+      return isSensitivePath(path) || isGitControlPath(path) || shadowsTrustedProgram(path);
+    })) {
+      this.add("filesystem.sensitive-path-write");
+    }
     for (const cwd of this.cwds) this.written.add(resolvePath(target, cwd).join("/").toLowerCase());
   }
 
@@ -1336,6 +1550,18 @@ class Analysis {
       // The effective argv is always a suffix of the input, so positions map back to words.
       const offset = input.length - args.length;
       if (argv[0].includes("/")) this.runsWritten(argv[0]);
+      this.checkShadowing(argv[0], name);
+
+      // at and batch read the commands they schedule from standard input, or from -f FILE.
+      if ((name === "at" || name === "batch") && !args.some((arg) => /^-[A-Za-z]*[lrdcL]/.test(arg))) {
+        const file = args.findIndex((arg) => arg === "-f");
+        if (file !== -1) {
+          this.runsWritten(args[file + 1]);
+          return { names, runner: name, textOnly: false };
+        }
+        this.stdinScript(depth, command);
+        return { names, runner: name, textOnly: false, readsStdin: true };
+      }
 
       // xargs adds arguments read from its input, which the guard never sees.
       if (viaXargs && !DYNAMIC_ARGS_OK.has(name)) this.add("shell.unresolved-argument");
@@ -1407,6 +1633,20 @@ class Analysis {
   }
 
   /**
+   * A trusted program (TRUSTED_BY_NAME) only keeps its trust when it is the real one: run by its bare name
+   * (unless the line changes PATH; see finish) or from a system program directory. `/tmp/rg`, `./git` and
+   * `~/bin/cat` may be any program.
+   */
+  private checkShadowing(word: string, name: string): void {
+    if (!TRUSTED_BY_NAME.has(name)) return;
+    if (!word.includes("/")) {
+      if (!SHELL_BUILTINS.has(name)) this.bareTrustedRun = true;
+      return;
+    }
+    if (!SYSTEM_PROGRAM.test(word)) this.add("shell.shadowed-program");
+  }
+
+  /**
    * True when a program receives an argument the guard cannot read as
    * literal text, outside the places where that is known to be harmless.
    */
@@ -1438,16 +1678,40 @@ class Analysis {
   /** Records an assignment; returns true when it carries a command. */
   private assignment(word: string, depth: number): boolean {
     const eq = word.indexOf("=");
-    const name = word.slice(0, eq).replace(/\+$/, "");
-    const value = word.slice(eq + 1);
-    if (GIT_CONFIG_ENV.test(name)) {
+    return this.setVariable(word.slice(0, eq).replace(/\[.*$/, "").replace(/\+$/, ""), word.slice(eq + 1), depth);
+  }
+
+  /**
+   * Applies the rules for setting a shell or environment variable, by any route: a prefix assignment,
+   * `env`, `export`/`declare`, `read`, or `printf -v`. `value` is undefined when it is only known at run time.
+   * Returns true when the variable changes what a later program runs.
+   */
+  private setVariable(name: string, value: string | undefined, depth: number): boolean {
+    if (GIT_CONFIG_ENV.test(name) || (LAUNCHER_ENV.test(name) && value !== "")) {
       this.add("shell.program-launcher-option");
       return true;
     }
+    if (GIT_DIR_ENV.test(name)) {
+      if (value === undefined || !gitDirIsPlain(value)) this.add("shell.program-launcher-option");
+      return true;
+    }
+    if (SEARCH_PATH_ENV.test(name)) {
+      if (value === undefined || !searchPathIsSystem(name, value)) this.searchPathAltered = true;
+      return true;
+    }
+    // GIT_TRACE=/path appends Git's trace to that file.
+    if (/^GIT_TRACE\w*$/.test(name) && value !== undefined && value.includes("/")) this.writeTarget(value);
     if (COMMAND_ENV_VARS.has(name)) {
+      if (value === undefined) {
+        this.add("shell.program-launcher-option");
+        return true;
+      }
       this.nestedScript(value, depth + 1);
       // A pager runs whenever output is paged; like `git -c core.pager`, only plain pagers are allowed.
       if (PAGER_ENV_VARS.has(name) && !pagerIsPlain(value)) this.add("shell.program-launcher-option");
+      // rsync and cvs run this in place of ssh, as with `rsync -e`.
+      if (/^(?:RSYNC_RSH|CVS_RSH)$/.test(name) && basename(value.trim().split(/\s+/)[0] ?? "") !== "ssh") this.add("shell.program-launcher-option");
+      if (name === "RSYNC_CONNECT_PROG") this.add("shell.program-launcher-option");
       return true;
     }
     return false;
@@ -1462,6 +1726,10 @@ class Analysis {
     switch (name) {
       case "sudo":
       case "doas":
+        args.forEach((arg, i) => {
+          const chdir = arg === "-D" || arg === "--chdir" ? args[i + 1] : longValue(arg, "--chdir", args, i);
+          if (chdir !== undefined) this.changeDirectory("cd", ["--", chdir]);
+        });
         return skipOptions(
           args,
           new Set([
@@ -1525,6 +1793,12 @@ class Analysis {
             this.nestedScript([arg.slice(15), ...args.slice(i + 1)].join(" "), depth + 1);
             return "stop";
           }
+          // BSD env -P DIRS looks the program up in DIRS instead of PATH.
+          const altPath = arg === "-P" ? args[i + 1] : /^-P./.test(arg) ? arg.slice(2) : undefined;
+          if (altPath !== undefined && !searchPathIsSystem("PATH", altPath)) this.searchPathAltered = true;
+          // `env -C DIR cmd`: cmd resolves its relative paths in DIR too.
+          const chdir = arg === "-C" || arg === "--chdir" ? args[i + 1] : longValue(arg, "--chdir", args, i);
+          if (chdir !== undefined) this.changeDirectory("cd", ["--", chdir]);
           if (["-u", "--unset", "-C", "--chdir", "-P"].includes(arg)) {
             i += 1;
             continue;
@@ -1572,6 +1846,7 @@ class Analysis {
       case "runuser":
         return this.switchUser(name, args, depth);
       case "ssh": {
+        this.sshOptions(args);
         // ssh [options] HOST [COMMAND...]: the remote shell runs the joined command words.
         const rest = skipOptions(args, SSH_VALUE_OPTIONS);
         if (rest.length > 1) this.nestedScript(rest.slice(1).join(" "), depth + 1);
@@ -1580,6 +1855,18 @@ class Analysis {
       case "parallel":
         this.parallel(args, depth);
         return "stop";
+      case "script": {
+        // util-linux `script -c CMD [file]`; BSD `script [-q] [file [command ...]]`.
+        for (let i = 0; i < args.length; i += 1) {
+          const command = args[i] === "-c" ? args[i + 1] : longValue(args[i], "--command", args, i);
+          if (command !== undefined) {
+            this.nestedScript(command, depth + 1);
+            return "stop";
+          }
+        }
+        const rest = skipOptions(args, new Set(["-t", "-T", "-I", "-O", "-B", "-m", "-E", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format", "--echo"]));
+        return rest.length > 1 ? rest.slice(1) : "stop";
+      }
       case "find": {
         for (let i = 0; i < args.length; i += 1) {
           if (["-exec", "-execdir", "-ok", "-okdir"].includes(args[i])) {
@@ -1608,6 +1895,22 @@ class Analysis {
       default:
         return undefined;
     }
+  }
+
+  /**
+   * ssh, scp and sftp options that run a local command (ProxyCommand, LocalCommand, KnownHostsCommand, a Match
+   * exec block, scp/sftp -S PROGRAM) or read such options from a file (-F).
+   */
+  private sshOptions(args: string[], programOption = false): void {
+    args.forEach((arg, i) => {
+      const option = arg === "-o" ? args[i + 1] ?? "" : /^-o./.test(arg) ? arg.slice(2) : undefined;
+      if (option !== undefined && /^\s*(?:proxycommand|localcommand|permitlocalcommand|knownhostscommand|match|include)\b/i.test(option)) {
+        this.add("shell.program-launcher-option");
+      }
+      if (arg === "-F" || /^-F./.test(arg) || (programOption && (arg === "-S" || /^-S./.test(arg) || arg === "-D" || /^-D./.test(arg)))) {
+        this.add("shell.program-launcher-option");
+      }
+    });
   }
 
   /** su / runuser: check -c, --command and --session-command, and runuser's direct `-u user cmd...` form. */
@@ -1711,28 +2014,25 @@ class Analysis {
     switch (name) {
       case "find":
         if (args.includes("-delete")) this.add("filesystem.rm-recursive-force");
-        return;
-      case "rsync":
-        // A dry run (`-n`, `--dry-run`) only lists what it would delete.
-        if (
-          options.some((option) => /^--(?:del(?:ete.*)?|remove-source-files)$/.test(option.split("=")[0])) &&
-          !has("--dry-run") &&
-          !shortCluster(options, "n")
-        ) {
-          this.add("filesystem.rm-recursive-force");
-        }
+        args.forEach((arg, i) => {
+          if (/^-f(?:print0?|printf|ls)$/.test(arg) && args[i + 1] !== undefined) this.writeTarget(args[i + 1]);
+        });
         return;
       case "alias":
         if (args.some((arg) => arg.includes("="))) this.add("shell.command-alias");
         return;
       case "hash":
-        if (options.some((option) => /^-[A-Za-z]*p/.test(option))) this.add("shell.command-alias");
+        // bash `hash -p PATH name`, zsh `hash name=PATH`.
+        if (options.some((option) => /^-[A-Za-z]*p/.test(option)) || operands.some((operand) => operand.includes("="))) {
+          this.add("shell.command-alias");
+        }
         return;
       case "dd":
         if (args.some((arg) => /^of=\/dev\//i.test(arg) && !SAFE_DEVICE.test(arg.slice(3)))) {
           this.add("storage.raw-device-write");
         }
         for (const arg of args) if (/^of=/i.test(arg)) this.writeTarget(arg.slice(3));
+        for (const arg of args) if (/^if=/i.test(arg)) this.readsFrom(arg.slice(3));
         return;
       case "tee":
         for (const operand of operands) this.writeTarget(operand);
@@ -1834,20 +2134,199 @@ class Analysis {
         if (args.some((arg) => /^(?:flushall|flushdb)$/i.test(arg))) this.add("database.destructive-ddl");
         return;
       case "rg":
-        if (optionsOutsideValues(args, RG_VALUE_OPTIONS).some((option) => option === "--pre" || option.startsWith("--pre="))) {
+        // --pre runs a program on every file; --hostname-bin runs one to fill in hyperlinks (even without
+        // --hyperlink-format). -z/--search-zip runs decompressors by their bare names, which a changed PATH
+        // could shadow; that case is refused as shell.shadowed-program, since rg itself would then be shadowed.
+        if (optionsOutsideValues(args, RG_VALUE_OPTIONS).some((option) => /^--(?:pre|hostname-bin)(?:=|$)/.test(option))) {
           this.add("shell.program-launcher-option");
+        }
+        this.searchInputs(searchArguments(args, "efgtTmABCMjErd", RG_VALUE_OPTIONS));
+        return;
+      case "grep":
+      case "egrep":
+      case "fgrep":
+        // -D read / --devices=read reads devices, FIFOs and sockets. GNU grep accepts any unambiguous
+        // prefix of a long option (--dev=read).
+        // Options are read by role, so a pattern (`grep -e --devices=read f`, `grep -- -Dread f`) is not one.
+        {
+          const parsed = searchArguments(args, "efmABCDd", GREP_VALUE_OPTIONS, true);
+          for (const [option, value] of parsed.options) {
+            if ((option === "-D" || /^--dev(?:i(?:c(?:e(?:s)?)?)?)?$/.test(option)) && value !== undefined && /^r/i.test(value)) {
+              this.add("storage.raw-device-read");
+            }
+          }
+          this.searchInputs(parsed);
         }
         return;
       case "ag":
       case "ack":
-        if (options.some((option) => /^--(?:pager|output)(?:=|$)/.test(option))) this.add("shell.program-launcher-option");
+        if (options.some((option) => /^--(?:pager|output|ackrc)(?:=|$)/.test(option))) this.add("shell.program-launcher-option");
+        // The first operand is the pattern.
+        this.readsOperands(operands.slice(1));
         return;
+      case "cat":
+      case "tac":
+      case "head":
+      case "tail":
+      case "less":
+      case "more":
+      case "strings":
+      case "xxd":
+      case "od":
+      case "hexdump":
+      case "hd":
+      case "wc":
+      case "nl":
+      case "cut":
+      case "base64":
+      case "md5":
+      case "md5sum":
+      case "shasum":
+      case "sha1sum":
+      case "sha256sum":
+      case "sha512sum":
+      case "cksum":
+      case "file":
+        this.readsOperands(operands);
+        if (name === "base64") this.outputOption(args, ["-o", "--output"]);
+        return;
+      case "uniq": {
+        // uniq [INPUT [OUTPUT]], after the values of -w, -f and -s.
+        const files = operandsAfterValues(args, new Set(["-w", "-f", "-s", "--check-chars", "--skip-fields", "--skip-chars"]));
+        this.readsOperands(files.slice(0, 1));
+        if (files[1] !== undefined) this.writeTarget(files[1]);
+        return;
+      }
       case "sort":
         args.forEach((arg, i) => {
           const value = longValue(arg, "--compress-program", args, i);
           if (value !== undefined && !compressorIsPlain(value)) this.add("shell.program-launcher-option");
         });
+        this.outputOption(args, ["-o", "--output"]);
+        this.readsOperands(operands);
         return;
+      case "curl":
+        this.outputOption(args, ["-o", "--output", "--output-dir", "-c", "--cookie-jar", "-D", "--dump-header", "--trace", "--trace-ascii", "--stderr", "--etag-save", "--hsts", "--alt-svc"]);
+        return;
+      case "wget":
+        this.outputOption(args, ["-O", "--output-document", "-P", "--directory-prefix", "-o", "--output-file", "-a", "--append-output", "--save-cookies"]);
+        return;
+      case "export":
+      case "declare":
+      case "local":
+      case "typeset":
+      case "readonly": {
+        // `export GIT_PAGER=...` and `declare -x PATH=...` set a variable for every later command in the line.
+        const nameref = options.some((option) => /^-[A-Za-z]*n/.test(option));
+        for (const arg of args) {
+          if (!isAssignment(arg)) continue;
+          this.assignment(arg, depth);
+          // `declare -n ref=PATH`: later assignments to ref set PATH.
+          if (nameref) this.setVariable(arg.slice(arg.indexOf("=") + 1), undefined, depth);
+        }
+        return;
+      }
+      case "read":
+      case "mapfile":
+      case "readarray":
+        // `read PATH`: the variable gets a value the guard never sees.
+        for (const operand of skipOptions(args, new Set(["-a", "-d", "-n", "-N", "-p", "-t", "-u", "-C", "-c", "-O", "-s"]))) {
+          this.setVariable(operand, undefined, depth);
+        }
+        args.forEach((arg, i) => {
+          if (arg === "-a") this.setVariable(args[i + 1] ?? "", undefined, depth);
+        });
+        return;
+      case "printf":
+        args.forEach((arg, i) => {
+          if (arg === "-v") this.setVariable(args[i + 1] ?? "", undefined, depth);
+        });
+        return;
+      case "enable":
+        // `enable -f lib.so name` loads a builtin from a shared library.
+        if (options.some((option) => /^-[A-Za-z]*f/.test(option))) this.add("shell.program-launcher-option");
+        return;
+      case "crontab":
+        // Anything but listing installs or removes scheduled jobs.
+        if (!options.some((option) => /^-[A-Za-z]*l/.test(option))) this.add("filesystem.sensitive-path-write");
+        return;
+      case "sed":
+      case "gsed":
+        this.sed(args);
+        return;
+      case "awk":
+      case "gawk":
+      case "mawk":
+      case "nawk":
+        this.awk(args);
+        return;
+      case "vi":
+      case "vim":
+      case "nvim":
+      case "view":
+      case "vimdiff":
+      case "ex":
+      case "gvim":
+      case "mvim":
+        // Ex commands from the command line (-c, --cmd, +cmd, a -S/-s/-u script) can run `!program`.
+        if (args.some((arg) => /^(?:-c|--cmd|-S|-s|-u|-c.+|--cmd=.*)$/.test(arg) || (/^\+./.test(arg) && !/^\+(?:\d+|\/.*)$/.test(arg)))) {
+          this.add("shell.program-launcher-option");
+        }
+        return;
+      case "emacs":
+        if (args.some((arg) => /^(?:--eval|-l|--load|-f|--funcall|--script|-x)(?:=|$)/.test(arg))) this.add("shell.program-launcher-option");
+        return;
+      case "man":
+        if (args.some((arg) => /^(?:-P|--pager|-H|--html|-C|--config-file)(?:=|$)|^-[PHC]./.test(arg))) {
+          this.add("shell.program-launcher-option");
+        }
+        return;
+      case "zip":
+        if (args.some((arg) => /^(?:-TT|--unzip-command)(?:=|$)|^-TT./.test(arg))) this.add("shell.program-launcher-option");
+        return;
+      case "unzip":
+        this.outputOption(args, ["-d"]);
+        return;
+      case "rsync":
+      case "scp":
+      case "sftp": {
+        // An rsync dry run (`-n`, `--dry-run`) only lists what it would delete or write.
+        const dryRun = name === "rsync" && (has("--dry-run") || shortCluster(options, "n"));
+        if (name === "rsync") {
+          if (options.some((option) => /^--(?:del(?:ete.*)?|remove-source-files)$/.test(option.split("=")[0])) && !dryRun) {
+            this.add("filesystem.rm-recursive-force");
+          }
+          args.forEach((arg, i) => {
+            const value = /^-[A-Za-z]*e$/.test(arg) ? args[i + 1] : /^-[A-Za-z]*e(.+)$/.exec(arg)?.[1] ?? longValue(arg, "--rsh", args, i);
+            // `-e ssh` and `-e "ssh -p 2222"` are fine; any other program, or ssh options that run one, are not.
+            if (value !== undefined) {
+              const words = value.trim().split(/\s+/);
+              if (basename(words[0] ?? "") !== "ssh") this.add("shell.program-launcher-option");
+              else this.sshOptions(words.slice(1));
+            }
+            const remote = longValue(arg, "--rsync-path", args, i);
+            if (remote !== undefined) this.nestedScript(remote, depth + 1);
+          });
+        } else {
+          this.sshOptions(args, true);
+        }
+        // The local destination; `host:path` is on another machine.
+        const destination = operands[operands.length - 1];
+        if (!dryRun && operands.length >= 2 && destination !== undefined && !/^[^/]*:/.test(destination)) {
+          this.writeTarget(destination);
+          for (const source of operands.slice(0, -1)) {
+            const kept = source.replace(/\/+$/, "").split("/").filter(Boolean).pop() ?? "";
+            this.writeTarget(`${destination}/${kept}`);
+          }
+        }
+        return;
+      }
+      case "patch": {
+        this.outputOption(args, ["-o", "--output"]);
+        this.patchTargets();
+        return;
+      }
+
       case "tar":
       case "gtar":
       case "bsdtar":
@@ -1856,6 +2335,11 @@ class Analysis {
             this.add("shell.program-launcher-option");
           }
           if (/^--checkpoint-action=.*exec/.test(arg)) this.add("shell.program-launcher-option");
+          // Extracting into a directory: `tar -xf a.tar -C .git`.
+          const directory = arg === "-C" ? args[i + 1] : longValue(arg, "--directory", args, i);
+          if (directory !== undefined && args.some((a, j) => /^--extract$|^--get$/.test(a) || (/^-?[A-Za-z]*x/.test(a) && (j === 0 || a.startsWith("-"))))) {
+            this.writeTarget(directory);
+          }
           const value = arg === "-I" ? args[i + 1] : longValue(arg, "--use-compress-program", args, i);
           if (value !== undefined && !compressorIsPlain(value)) this.add("shell.program-launcher-option");
         });
@@ -1876,11 +2360,165 @@ class Analysis {
             }
           }
           if (INTERPRETER_DESTRUCTIVE_CALL.test(text.join("\n"))) this.add("interpreter.destructive-call");
+          // `perl -pi -e CODE FILE...`, `ruby -i -pe CODE FILE`: the files are rewritten in place.
+          if ((name === "perl" || name === "ruby") && args.some((arg) => /^-[A-Za-z]*i/.test(arg))) {
+            for (let i = 0; i < args.length; i += 1) {
+              if (/^-[A-Za-z]*[eE]$/.test(args[i]) || ["-I", "-x", "-r", "-C"].includes(args[i])) i += 1;
+              else if (!args[i].startsWith("-")) this.writeTarget(args[i]);
+            }
+          }
           // SQL run through a driver (`sqlite3.connect(...).execute("DELETE FROM t")`) sits in the code's string literals.
           const code = text.join("\n");
           const literals = [...code.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => m[1] ?? m[2] ?? m[3]);
           if ([code, ...literals].some(destructiveStatement)) this.add("database.destructive-ddl");
         }
+    }
+  }
+
+  /** For a search tool: flags a device among the files it reads, operands and `-f FILE` pattern files alike. */
+  private searchInputs(parsed: SearchArguments): void {
+    this.readsOperands(parsed.patternGiven ? parsed.operands : parsed.operands.slice(1));
+    for (const [option, value] of parsed.options) if ((option === "-f" || option === "--file") && value !== undefined) this.readsFrom(value);
+  }
+
+  /** Flags file operands of a program that reads file contents when one of them is a device. */
+  private readsOperands(operands: string[]): void {
+    for (const operand of operands) this.readsFrom(operand);
+  }
+
+  /** Records the files named by output options (`-o FILE`, `--output=FILE`, `-oFILE`) as writes. */
+  private outputOption(args: string[], names: string[]): void {
+    args.forEach((arg, i) => {
+      for (const name of names) {
+        if (arg === name) {
+          if (args[i + 1] !== undefined) this.writeTarget(args[i + 1]);
+        } else if (name.startsWith("--") ? arg.startsWith(`${name}=`) : arg.startsWith(name) && arg.length > name.length && name.length === 2) {
+          this.writeTarget(arg.slice(name.length + (name.startsWith("--") ? 1 : 0)));
+        }
+      }
+    });
+  }
+
+  /**
+   * sed: the files `-i` rewrites, the files `w` commands and `s///w` write, and the `e` command and `s///e`
+   * flag, which run a command (refused unless --sandbox, which turns them off).
+   */
+  private sed(args: string[]): void {
+    const scripts: string[] = [];
+    const operands: string[] = [];
+    let fromFile = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (arg === "--") {
+        operands.push(...args.slice(i + 1));
+        break;
+      }
+      if (arg === "-e" || arg === "--expression") {
+        scripts.push(args[i + 1] ?? "");
+        i += 1;
+      } else if (arg.startsWith("--expression=")) {
+        scripts.push(arg.slice(13));
+      } else if (arg === "-f" || arg === "--file") {
+        fromFile = true;
+        i += 1;
+      } else if (arg.startsWith("--file=")) {
+        fromFile = true;
+      } else if (arg === "-l" || arg === "--line-length") {
+        i += 1;
+      } else if (arg === "-i" && args[i + 1] === "") {
+        // BSD sed takes the backup suffix as a separate word (`-i ''`).
+        i += 1;
+      } else if (/^-[A-Za-z]+$/.test(arg) && !/^-[A-Za-z]*i/.test(arg) && /[ef]/.test(arg)) {
+        // A cluster ending in e or f takes the next word (`-ne SCRIPT`); one with e or f inside takes the rest.
+        const at = arg.search(/[ef]/);
+        const attached = arg.slice(at + 1);
+        const value = attached || args[i + 1];
+        if (!attached) i += 1;
+        if (arg[at] === "e") scripts.push(value ?? "");
+        else fromFile = true;
+      } else if (!arg.startsWith("-") || arg === "-") {
+        operands.push(arg);
+      }
+    }
+    if (!scripts.length && !fromFile && operands.length) scripts.push(operands.shift() as string);
+    const sandbox = args.includes("--sandbox");
+    for (const script of scripts) {
+      const effects = sedScriptEffects(script);
+      if (effects.runs && !sandbox) this.add("shell.program-launcher-option");
+      for (const file of effects.writes) if (!/^\/dev\/std(?:out|err)$/.test(file)) this.writeTarget(file);
+    }
+    const inPlace = args.some((arg) => /^(?:-[A-Za-z]*i.*|--in-place(?:=.*)?)$/.test(arg) && !arg.startsWith("-e"));
+    if (inPlace) for (const file of operands) this.writeTarget(file);
+  }
+
+  /** awk: system(), pipes to or from commands, and loaded extensions run programs; `print > "file"` writes one. */
+  private awk(args: string[]): void {
+    const takesValue = new Set(["-F", "-v", "-f", "--file", "-e", "--source", "-i", "--include", "-l", "--load", "-E", "--exec", "-W"]);
+    const code: string[] = [];
+    let fromFile = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (["-l", "--load"].includes(arg) || /^--load=/.test(arg) || /^-l./.test(arg)) this.add("shell.program-launcher-option");
+      if (["-f", "--file", "-E", "--exec", "-i", "--include"].includes(arg)) fromFile = true;
+      if (arg === "-e" || arg === "--source") code.push(args[i + 1] ?? "");
+      if (takesValue.has(arg)) {
+        i += 1;
+        continue;
+      }
+      if (arg === "--") {
+        if (!code.length && !fromFile && args[i + 1] !== undefined) code.push(args[i + 1]);
+        break;
+      }
+      if (arg.startsWith("-") && arg !== "-") continue;
+      if (!code.length && !fromFile) code.push(arg);
+      break;
+    }
+    const text = code.join("\n");
+    // String literals cannot run anything (`printf "%s|%s"`): blank their contents, keeping every offset.
+    const bare = text.replace(/"(?:[^"\\\n]|\\.)*"/g, (literal) => `"${"x".repeat(literal.length - 2)}"`);
+    if (/\bsystem\s*\(|(?<!\|)\|\s*&?\s*getline|(?<!\|)\|&|@load\b/.test(bare)) this.add("shell.program-launcher-option");
+    // A print statement's output redirect or pipe sits outside parentheses: `print ($1 > 3)` and
+    // `print a || b` only compute a value.
+    for (const match of bare.matchAll(/\b(?:print|printf)\b/g)) {
+      let depth = 0;
+      for (let k = (match.index ?? 0) + match[0].length; k < bare.length; k += 1) {
+        const c = bare[k];
+        if (c === "(") depth += 1;
+        else if (c === ")") depth -= 1;
+        if (depth < 0 || (depth === 0 && /[;{}\n]/.test(c))) break;
+        if (depth > 0) continue;
+        if (c === "|") {
+          if (bare[k + 1] === "|") {
+            k += 1;
+            continue;
+          }
+          this.add("shell.program-launcher-option");
+          break;
+        }
+        if (c === ">") {
+          let at = k + 1 + (bare[k + 1] === ">" ? 1 : 0);
+          while (bare[at] === " " || bare[at] === "\t") at += 1;
+          const literal = /^"((?:[^"\\\n]|\\.)*)"/.exec(text.slice(at));
+          // A file name built from data (`print > $1`) can be any file.
+          if (literal) this.writeTarget(literal[1]);
+          else this.add("shell.unresolved-argument");
+          break;
+        }
+      }
+    }
+  }
+
+  /** The files a unified diff fed to patch or git apply (heredoc or here-string) creates or changes. */
+  private patchTargets(): void {
+    for (const redirect of this.currentCommand?.redirects ?? []) {
+      const body = redirect.heredoc?.body ?? (redirect.op === "<<<" ? redirect.target?.value : undefined);
+      if (body === undefined) continue;
+      for (const match of body.matchAll(/^(?:\+\+\+|---|\*\*\*) (\S+)/gm)) {
+        if (match[1] === "/dev/null") continue;
+        this.writeTarget(match[1]);
+        // With -p1 or git apply, the first directory (a/, b/) is dropped.
+        this.writeTarget(match[1].split("/").slice(1).join("/") || match[1]);
+      }
     }
   }
 
@@ -2113,6 +2751,14 @@ class Analysis {
     try {
       args.forEach((arg, i) => {
         if (i < from) return;
+        // A whole command line in one word (`script -c 'rm -r d'`, `tmux new 'rm -r d'`, `xterm -e '...'`).
+        const option = /^-[^=\s]*=?(.*)$/s.exec(arg);
+        const line = (option ? option[1] : arg).trim();
+        if (/\s/.test(line)) {
+          const first = basename(line.split(/\s+/)[0].replace(/^['"(]+/, ""));
+          if (isScannedProgram(first)) this.nestedScript(line, depth + 1);
+        }
+        // Otherwise the word may still be a program path, spaces and all (`wrapper "/tmp/a dir/rm" -rf /`).
         if (arg.startsWith("-") || arg.includes("=")) return;
         const word = basename(arg);
         if (!isScannedProgram(word)) return;
@@ -2128,6 +2774,23 @@ class Analysis {
   private git(args: string[], depth: number): void {
     const parsed = parseGit(args);
     if (parsed.launcher) this.add("shell.program-launcher-option");
+    // `git log --output=FILE`, `git format-patch -o DIR`: writes like any other, resolved in the directory
+    // Git runs in after `-C DIR` (and patches applied there).
+    const cwds = this.cwds;
+    if (parsed.chdirs.length) {
+      let moved = cwds;
+      for (const dir of parsed.chdirs) if (dir !== "") moved = moved.map((cwd) => resolvePath(dir, cwd));
+      this.cwds = moved;
+    }
+    try {
+      for (const output of gitOutputs(parsed.subcommand, parsed.rest)) this.writeTarget(output);
+      if (parsed.subcommand === "apply") this.patchTargets();
+    } finally {
+      this.cwds = cwds;
+    }
+    // A template directory's hooks are copied into the repository (and clone runs post-checkout at once);
+    // --separate-git-dir puts the repository's config and hooks in a directory not named .git.
+    if (parsed.rest.some((arg) => /^--(?:template|separate-git-dir)(?:=|$)/.test(arg))) this.add("shell.program-launcher-option");
     // Check pager and editor commands given with -c, so their own rules apply too.
     for (const value of parsed.configCommands) this.nestedScript(value, depth + 1);
     const sub = parsed.subcommand;
@@ -2227,6 +2890,10 @@ class Analysis {
           (operand) => !["set", "add", "replace-all"].includes(operand),
         );
         const unsetting = options.some((option) => /^--(?:unset|unset-all|get|get-all|get-regexp|list|remove-section)/.test(option));
+        // `--rename-section x core` turns harmless keys into program-running ones.
+        if (options.some((option) => /^--rename-section/.test(option)) || positional[0] === "rename-section") {
+          this.add("shell.program-launcher-option");
+        }
         const key = positional[0]?.toLowerCase() ?? "";
         const value = positional[1] ?? "";
         if (
@@ -2269,6 +2936,154 @@ class Analysis {
         break;
     }
   }
+}
+
+/**
+ * Reads a sed script: whether it runs a command (`e [command]`, the `s///e` flag) and which files its `w`/`W`
+ * commands and `s///w` flag write. Addresses, regular expressions and text arguments are skipped so that an
+ * `e` or `w` inside them is not mistaken for a command.
+ */
+function sedScriptEffects(script: string): { runs: boolean; writes: string[] } {
+  const writes: string[] = [];
+  let runs = false;
+  let i = 0;
+  const n = script.length;
+  const blanks = () => {
+    while (i < n && (script[i] === " " || script[i] === "\t")) i += 1;
+  };
+  const toEndOfLine = () => {
+    const start = i;
+    while (i < n && script[i] !== "\n") i += 1;
+    return script.slice(start, i);
+  };
+  /** Skips past the next unescaped `delimiter` (the end of a replacement). */
+  const past = (delimiter: string) => {
+    while (i < n && script[i] !== delimiter) i += script[i] === "\\" ? 2 : 1;
+    i += 1;
+  };
+  /** Skips past the end of a regex: like `past`, but a bracket expression (`[/]`, `[]/]`, `[[:alpha:]/]`) may hold the delimiter. */
+  const pastRegex = (delimiter: string) => {
+    while (i < n && script[i] !== delimiter) {
+      if (script[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (script[i] === "[") {
+        let j = i + 1;
+        if (script[j] === "^") j += 1;
+        if (script[j] === "]") j += 1;
+        while (j < n && script[j] !== "]" && script[j] !== "\n") {
+          const klass = /^\[[:.=][^\]]*[:.=]\]/.exec(script.slice(j));
+          j += klass ? klass[0].length : 1;
+        }
+        if (j < n && script[j] === "]") {
+          i = j + 1;
+          continue;
+        }
+      }
+      i += 1;
+    }
+    i += 1;
+  };
+  const address = () => {
+    for (let part = 0; part < 2; part += 1) {
+      const c = script[i];
+      if (c !== undefined && /[0-9]/.test(c)) while (i < n && /[0-9~]/.test(script[i])) i += 1;
+      else if (c === "$") i += 1;
+      else if (c === "/") {
+        i += 1;
+        pastRegex("/");
+      } else if (c === "\\") {
+        const delimiter = script[i + 1] ?? "";
+        i += 2;
+        pastRegex(delimiter);
+      } else if (part === 1 && (c === "+" || c === "~")) {
+        i += 1;
+        while (i < n && /[0-9]/.test(script[i])) i += 1;
+      } else break;
+      while (i < n && /[IM]/.test(script[i])) i += 1;
+      blanks();
+      if (part === 0 && script[i] === ",") {
+        i += 1;
+        blanks();
+        continue;
+      }
+      break;
+    }
+    blanks();
+    while (script[i] === "!") {
+      i += 1;
+      blanks();
+    }
+  };
+  while (i < n) {
+    while (i < n && /[\s;]/.test(script[i])) i += 1;
+    if (i >= n) break;
+    address();
+    const command = script[i];
+    i += 1;
+    switch (command) {
+      case "e":
+        runs = true;
+        toEndOfLine();
+        break;
+      case "w":
+      case "W":
+        blanks();
+        writes.push(toEndOfLine());
+        break;
+      case "a":
+      case "i":
+      case "c": {
+        // `a\` continues on the next lines while each ends in a backslash.
+        let line = toEndOfLine();
+        while (/\\$/.test(line) && i < n) {
+          i += 1;
+          line = toEndOfLine();
+        }
+        break;
+      }
+      case "r":
+      case "R":
+      case ":":
+      case "#":
+        toEndOfLine();
+        break;
+      case "b":
+      case "t":
+      case "T":
+      case "v":
+        while (i < n && !/[;\n]/.test(script[i])) i += 1;
+        break;
+      case "s": {
+        const delimiter = script[i] ?? "";
+        i += 1;
+        pastRegex(delimiter);
+        past(delimiter);
+        while (i < n && !/[;\n}]/.test(script[i])) {
+          const flag = script[i];
+          i += 1;
+          if (flag === "e") runs = true;
+          if (flag === "w") {
+            blanks();
+            writes.push(toEndOfLine());
+            break;
+          }
+        }
+        break;
+      }
+      case "y": {
+        const delimiter = script[i] ?? "";
+        i += 1;
+        past(delimiter);
+        past(delimiter);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return { runs, writes: writes.map((file) => file.trim()).filter(Boolean) };
 }
 
 const GIT_CONFIG_VALUE_OPTIONS = new Set(["-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value"]);
@@ -2477,9 +3292,11 @@ function skipOptions(args: string[], takesValue: Set<string>): string[] {
 }
 
 /** Splits `git [global options] <subcommand> [args]` and flags global options that run programs. */
-function parseGit(args: string[]): { subcommand?: string; rest: string[]; launcher: boolean; configCommands: string[] } {
+function parseGit(args: string[]): { subcommand?: string; rest: string[]; launcher: boolean; configCommands: string[]; chdirs: string[] } {
   let launcher = false;
   const configCommands: string[] = [];
+  /** `-C DIR` values, in order: Git runs (and resolves relative paths) in each in turn. */
+  const chdirs: string[] = [];
   const config = (pair: string) => {
     if (!gitConfigPairIsSafe(pair)) launcher = true;
     const eq = pair.indexOf("=");
@@ -2502,7 +3319,15 @@ function parseGit(args: string[]): { subcommand?: string; rest: string[]; launch
     } else if (arg.startsWith("--exec-path=")) {
       launcher = true;
       i += 1;
-    } else if (["-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix"].includes(arg)) {
+    } else if (arg === "--git-dir" || arg.startsWith("--git-dir=")) {
+      // A repository directory not named .git may be a bare repository whose config the line wrote.
+      const value = arg === "--git-dir" ? args[i + 1] ?? "" : arg.slice(10);
+      if (!gitDirIsPlain(value)) launcher = true;
+      i += arg === "--git-dir" ? 2 : 1;
+    } else if (arg === "-C") {
+      chdirs.push(args[i + 1] ?? "");
+      i += 2;
+    } else if (["--work-tree", "--namespace", "--super-prefix"].includes(arg)) {
       i += 2;
     } else if (arg.startsWith("-")) {
       i += 1;
@@ -2510,7 +3335,39 @@ function parseGit(args: string[]): { subcommand?: string; rest: string[]; launch
       break;
     }
   }
-  return { subcommand: args[i]?.toLowerCase(), rest: args.slice(i + 1), launcher, configCommands };
+  return { subcommand: args[i]?.toLowerCase(), rest: args.slice(i + 1), launcher, configCommands, chdirs };
+}
+
+/** Options of Git's log, diff and format-patch commands that take a separate value, so the value is not read as an option. */
+const GIT_LOG_VALUE_OPTIONS = new Set([
+  "--grep", "--author", "--committer", "-S", "-G", "-n", "--max-count", "--skip", "--since", "--until", "--after",
+  "--before", "-L", "--encoding", "-O", "--diff-filter", "--notes", "--glob", "--exclude", "--decorate-refs",
+  "--decorate-refs-exclude", "--find-object", "--format", "--pretty", "--date", "--word-diff-regex", "-U", "--unified",
+  "--subject-prefix", "--in-reply-to", "--to", "--cc", "--from", "--suffix", "--start-number", "--signature",
+  "--signature-file", "--base", "--range-diff", "--interdiff", "--creation-factor", "-v", "--reroll-count", "--anchored",
+  "--relative", "--src-prefix", "--dst-prefix", "--line-prefix", "-I", "--ignore-matching-lines", "--stat-width",
+]);
+
+/** The files and directories a Git command writes through --output, --output-directory or format-patch -o, read in option position only. */
+function gitOutputs(subcommand: string | undefined, rest: string[]): string[] {
+  const outputs: string[] = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (arg === "--") break;
+    const long = /^--(?:output|output-directory)(?:=(.*))?$/s.exec(arg);
+    if (long) {
+      const value = long[1] ?? rest[i + 1];
+      if (value !== undefined) outputs.push(value);
+      if (long[1] === undefined) i += 1;
+    } else if (subcommand === "format-patch" && /^-o/.test(arg)) {
+      const value = arg.length > 2 ? arg.slice(2) : rest[i + 1];
+      if (value !== undefined) outputs.push(value);
+      if (arg.length === 2) i += 1;
+    } else if (GIT_LOG_VALUE_OPTIONS.has(arg)) {
+      i += 1;
+    }
+  }
+  return outputs;
 }
 
 function gitConfigPairIsSafe(pair: string): boolean {
@@ -2541,6 +3398,7 @@ function pickRule(findings: Set<RuleId>): RuleId | undefined {
 /** Checks a raw command line and returns every rule it matches. */
 function findRules(command: string): Set<RuleId> {
   const analysis = new Analysis(command);
+  analysis.noteFunctions(command);
   let parsed = false;
   try {
     analysis.script(parseShell(command), 0, true);
@@ -2549,6 +3407,7 @@ function findRules(command: string): Set<RuleId> {
     // A line the guard cannot parse is not allowed: bash may still run the part before the error.
     analysis.add(parseFailureRule(error));
   }
+  analysis.finish();
   // Pattern rules always run. Plain-text arguments are hidden from them only
   // when the whole line parsed and every command in it is text-only.
   const visible = parsed && analysis.allTextOnly ? maskSpans(command, analysis.maskable) : command;

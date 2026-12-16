@@ -98,14 +98,28 @@ a `DELETE`/`UPDATE` without a real `WHERE` clause. These rules apply to the
 program itself and to programs run through wrappers, including unknown
 wrappers whose arguments name a known program. Deleting one named file in the
 workspace stays allowed. The guard also
-rejects options that make an allowed tool start another program (for example
-`rg --pre`, `git -c core.pager=...` or a `GIT_PAGER`/`PAGER` value that is not a
-plain pager such as `cat` or `less`). It also blocks writes to credential, SSH,
-shell startup, Git config, scheduler and system locations (for example
-`~/.ssh/**`, `~/.bashrc`, `~/.aws/**`, `/etc/**`, `/usr/**`), whether the write
-is a redirect or the destination of `tee`, `dd of=`, `cp`, `mv`, `install` or
-`ln`; it resolves `~`, `$HOME`, quoting, `..` segments and earlier `cd`
-commands to do so. Writes in the workspace, `/tmp` and `/dev/null` stay
+rejects options, scripts and variables that make a tool start another program
+(for example `rg --pre`, `rg --hostname-bin`, `RIPGREP_CONFIG_PATH`,
+`git -c core.pager=...`, a `GIT_PAGER`/`PAGER` value that is not a plain pager
+such as `cat` or `less`, `sed` `e`, `awk` `system()`, `vim -c`, `rsync -e`,
+`ssh -o ProxyCommand`, `LD_PRELOAD`, `GIT_EXEC_PATH`, and Git config or
+templates that run a program, set by any route). It trusts a read-only tool
+or wrapper (`rg`, `grep`, `cat`, `git`, `env`, ...) only when it is the real
+one: run by its bare name or from `/usr/bin`, `/bin`, `/usr/local/bin` or
+`/opt/homebrew/bin`, in a line that does not change `PATH` or the library
+path. `/tmp/rg`, `./git` and `PATH=/tmp:$PATH rg` are refused. It refuses
+reading devices directly (`grep -D read`, `cat /dev/disk0`). It also blocks
+writes to credential, SSH, shell startup, Git config, scheduler and system
+locations (for example `~/.ssh/**`, `~/.bashrc`, `~/.aws/**`, `/etc/**`,
+`/usr/**`), to the files Git runs or reads commands from in any repository
+(`.git/config`, `.git/hooks/*`, `.git/info/attributes`, and the same files of
+submodules and worktrees), and to a trusted tool's name in a program directory
+(`~/.local/bin/rg`). A write is any redirect, the destination of `tee`,
+`dd of=`, `cp`, `mv`, `install`, `ln`, `rsync` or `scp`, a file rewritten by
+`sed -i` or `perl -i`, a `sed`/`awk` output file, an output option (`curl -o`,
+`wget -O`, `sort -o`, `git log --output`), an extraction directory (`tar -C`,
+`unzip -d`), or a file a heredoc patch names; it resolves `~`, `$HOME`,
+quoting, `..` segments and earlier `cd` commands to do so. Writes in the workspace, `/tmp` and `/dev/null` stay
 allowed. Approving benchmark spend stays with the operator: commands that run
 `orchestra trust approve-spend` or name its approvals file
 (`~/.understudy/spend-approvals.json`) are blocked, including inside wrappers
@@ -115,7 +129,10 @@ lists, and wrappers such as `sudo`, `env`, `xargs` and `sh -c`) and checks the
 commands it finds. A line it cannot parse is blocked, and so is a program name
 that is quoted, escaped or built from an expansion, because the guard cannot
 tell which program it names. It is a best-effort
-check, not a full shell: it does not evaluate variables, aliases or functions
+check, not a full shell. A file written in one step can still be run in a
+later one: a script by its path, or a bare repository assembled outside a
+`.git` directory and then used with `git -C`. Deleting or moving one named file
+stays allowed. It does not evaluate variables, aliases or functions
 defined earlier, nested brace or sequence expansion, or follow symlinks, and it
 is not a sandbox. Before arbitrary shell access becomes a public
 feature, add an explicit consent flow bound to the exact command hash, a scoped
