@@ -416,6 +416,7 @@ run
 capture-evidence   (alias: understand)
 capture-import
 optimize-workload
+workflows init optimize-workload
 route-decision
 value
 experiments
@@ -454,6 +455,11 @@ holdout check are described in
 Cloudpickle preserves resumable DSPy signature state. That environment, resumable
 logs, and owner-only optimizer receipts are local runtime state. They are not
 package infrastructure and must not be committed.
+
+For durable model comparison and prompt optimization in a TypeScript app,
+run `orchestra workflows init optimize-workload`. The
+[Vercel Workflow recipe](docs/optimize-workload-workflow.md) starts with
+synthetic data and stops at a dev candidate for review.
 
 For the exact before/after functionality ledger, see
 [`docs/current-functionality.md`](docs/current-functionality.md).

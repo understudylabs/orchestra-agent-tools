@@ -218,6 +218,10 @@ test("ordinary scanners keep the informational skip without a private term polic
   mkdirSync(fakeBin);
   const packageFiles = [
     { path: "dist/bin.js", mode: 0o755 },
+    { path: "dist/workflows/recipe.js" },
+    { path: "dist/workflows/optimize-workload.js" },
+    { path: "runtime-assets/workflows/optimize-workload/workflow.ts" },
+    { path: "runtime-assets/workflows/optimize-workload/workload.ts" },
     { path: ".agents/plugins/marketplace.json" },
     { path: ".codex-plugin/plugin.json" },
     { path: ".cursor-plugin/plugin.json" },

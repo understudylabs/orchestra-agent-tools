@@ -84,6 +84,28 @@ jobs:
       - name: Run CLI integration tests
         run: node --test --test-concurrency=1 tests/cli.test.mjs
 
+  test_vercel_workflow:
+    name: test-vercel-workflow
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tests/vercel-workflow/package-lock.json
+
+      - name: Install and build the CLI
+        run: npm ci
+
+      - name: Typecheck and run the scaffold with the local Workflow SDK
+        working-directory: tests/vercel-workflow
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
   rigor:
     runs-on: ubuntu-latest
     steps:
@@ -124,6 +146,7 @@ jobs:
       - static
       - test_core
       - test_cli
+      - test_vercel_workflow
       - rigor
     runs-on: ubuntu-latest
     steps:
@@ -132,8 +155,9 @@ jobs:
           STATIC_RESULT: ${{ needs.static.result }}
           TEST_CORE_RESULT: ${{ needs.test_core.result }}
           TEST_CLI_RESULT: ${{ needs.test_cli.result }}
+          WORKFLOW_RESULT: ${{ needs.test_vercel_workflow.result }}
           RIGOR_RESULT: ${{ needs.rigor.result }}
         run: |
-          for result in "$STATIC_RESULT" "$TEST_CORE_RESULT" "$TEST_CLI_RESULT" "$RIGOR_RESULT"; do
+          for result in "$STATIC_RESULT" "$TEST_CORE_RESULT" "$TEST_CLI_RESULT" "$WORKFLOW_RESULT" "$RIGOR_RESULT"; do
             [[ "$result" == "success" ]] || exit 1
           done

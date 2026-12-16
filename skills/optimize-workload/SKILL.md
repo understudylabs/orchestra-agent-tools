@@ -14,6 +14,11 @@ Use this worker only after the workload has fresh local artifacts from
 `capture-evidence`. Validation and optimization must be evidence-led and
 split-safe.
 
+For a durable run in an existing TypeScript app, follow the
+[Vercel Workflow recipe](../../docs/optimize-workload-workflow.md).
+`orchestra workflows init optimize-workload` creates a synthetic example.
+Apply the gates below before connecting real adapters.
+
 ## Safety Gates
 
 Default to the intervention with the highest expected progress toward the
