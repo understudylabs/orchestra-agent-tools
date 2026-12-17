@@ -258,7 +258,7 @@ async function withHostedFixture(fn) {
         future_field: "preserved",
       });
     }
-    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/usage-summary") {
+    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/usage-summary") {
       const groups = url.searchParams.get("window") === "29d"
         ? Array.from({ length: 5_000 }, (_, index) => ({
           workload_id: `usp_${index}`,
@@ -298,7 +298,7 @@ async function withHostedFixture(fn) {
         generated_at: "2026-08-26T00:00:01.000Z",
       });
     }
-    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/workload-status") {
+    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/workload-status") {
       return send(200, {
         project_id: "proj_1",
         window: url.searchParams.get("window") ?? "24h",
@@ -361,7 +361,7 @@ async function withHostedFixture(fn) {
         generated_at: "2026-08-26T00:00:01.000Z",
       });
     }
-    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/cost-breakdown") {
+    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/workloads/usp_classify/cost-breakdown") {
       const cost = {
         uncached_input_usd: 2,
         cache_write_usd: 0.5,
@@ -374,7 +374,7 @@ async function withHostedFixture(fn) {
         window: url.searchParams.get("window") ?? "7d",
         window_start: "2026-08-19T00:00:00.000Z",
         window_end: "2026-08-26T00:00:00.000Z",
-        workload_id: url.searchParams.get("workload_id"),
+        workload_id: "usp_classify",
         workloads: [{ workload_id: "usp_classify", workload: "classify", requests: 120, priced_requests: 118, cost }],
         totals: { ...cost, requests: 120, priced_requests: 118 },
         coverage: {
@@ -440,64 +440,55 @@ async function withHostedFixture(fn) {
         }],
       });
     }
-    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/workloads") return send(200, { workloads: state.workloads, cursor: null });
-    if (req.method === "POST" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/workloads") {
+    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/workloads") return send(200, { workloads: state.workloads, default_project_id: "proj_1" });
+    if (req.method === "POST" && url.pathname === "/admin/v1/orgs/org_1/workloads") {
       const workload = { id: `usp_${body.name}`, project_id: "proj_1", name: body.name, capture_enabled: Boolean(body.capture_enabled), route_model_id: null, route_traffic_pct: null, is_default: false, created_at: "2026-06-07T00:00:00Z" };
       state.workloads.push(workload);
-      return send(200, workload);
+      return send(201, workload);
     }
-    const workloadPatch = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/projects\/proj_1\/workloads\/([^/]+)$/);
-    if (req.method === "PATCH" && workloadPatch) {
-      const workload = state.workloads.find((entry) => entry.id === workloadPatch[1]);
+    const orgWorkload = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/workloads\/([^/]+)$/);
+    const findWorkload = (value) => state.workloads.find((entry) => entry.id === value) ?? state.workloads.find((entry) => entry.name === value);
+    if (req.method === "GET" && orgWorkload) {
+      const workload = findWorkload(decodeURIComponent(orgWorkload[1]));
+      return workload ? send(200, workload) : send(404, { type: "invalid_request_error", message: "Workload not found.", request_id: "req_fixture" });
+    }
+    if (req.method === "PATCH" && orgWorkload) {
+      const workload = findWorkload(decodeURIComponent(orgWorkload[1]));
       if (!workload) return send(404, { message: "missing" });
       if (body.name) workload.name = body.name;
       if (typeof body.capture_enabled === "boolean") workload.capture_enabled = body.capture_enabled;
       return send(200, workload);
     }
-    const routePut = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/projects\/proj_1\/workloads\/([^/]+)\/route$/);
+    const routePut = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/workloads\/([^/]+)\/route$/);
     if (req.method === "PUT" && routePut) {
-      const workload = state.workloads.find((entry) => entry.id === routePut[1]);
+      const workload = findWorkload(decodeURIComponent(routePut[1]));
       if (!workload) return send(404, { message: "missing" });
       workload.route_model_id = body.model_id;
       workload.route_traffic_pct = body.model_id === null ? null : body.route_traffic_pct;
       return send(200, { workload_id: workload.id, project_id: "proj_1", model_id: body.model_id, route_model_id: body.model_id, route_traffic_pct: workload.route_traffic_pct });
     }
-    const traceRequestIds = url.pathname.match(
-      /^\/admin\/v1\/orgs\/org_1\/projects\/proj_1\/traces\/([^/]+)\/request-ids$/,
-    );
-    if (req.method === "GET" && traceRequestIds) {
-      const traceId = decodeURIComponent(traceRequestIds[1]);
-      const workloadId = url.searchParams.get("workload_id");
-      if (workloadId && workloadId !== "usp_classify") {
-        return send(404, {
-          type: "invalid_request_error",
-          message: "Synthetic workload trace not found.",
-          request_id: "req_fixture",
-        });
-      }
-      const requestIds = state.captures
-        .filter((capture) =>
-          capture.trace_id === traceId &&
-          (!workloadId || capture.workload_id === workloadId)
-        )
-        .map((capture) => capture.request_id);
-      return requestIds.length > 0
-        ? send(200, {
-          trace_id: traceId,
-          request_ids: requestIds,
-          observability_id: "obs_fixture",
-        })
-        : send(404, {
-          type: "invalid_request_error",
-          message: "Synthetic trace not found.",
-          request_id: "req_fixture",
-        });
+    const traceRequests = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/request-logs\/traces\/([^/]+)$/);
+    if (req.method === "GET" && traceRequests) {
+      const traceId = decodeURIComponent(traceRequests[1]);
+      const calls = state.captures
+        .filter((capture) => capture.trace_id === traceId)
+        .map((capture) => ({ request_id: capture.request_id, project_id: capture.project_id, workload_id: capture.workload_id }));
+      return send(200, {
+        org_id: "org_1",
+        trace_id: traceId,
+        groups: calls.length > 0 ? [{ project_id: "proj_1", total_count: calls.length, calls }] : [],
+        next_cursor: null,
+      });
     }
-    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/captures") return send(200, { captures: state.captures, truncated: false, cursor: null });
-    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/projects/proj_1/workloads/usp_classify/captures") return send(200, { captures: state.captures, truncated: false, cursor: null });
-    const projectCapture = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/projects\/proj_1\/captures\/([^/]+)$/);
-    const workloadCapture = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/projects\/proj_1\/workloads\/usp_classify\/captures\/([^/]+)$/);
-    const captureMatch = projectCapture ?? workloadCapture;
+    const requestLog = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/request-logs\/requests\/([^/]+)$/);
+    if (req.method === "GET" && requestLog) {
+      const capture = state.captures.find((entry) => entry.request_id === decodeURIComponent(requestLog[1]));
+      return capture
+        ? send(200, { org_id: "org_1", call: { request_id: capture.request_id, project_id: capture.project_id, workload_id: capture.workload_id } })
+        : send(404, { type: "invalid_request_error", message: "Request not found.", request_id: "req_fixture" });
+    }
+    if (req.method === "GET" && url.pathname === "/admin/v1/orgs/org_1/workloads/usp_classify/captures") return send(200, { captures: state.captures, truncated: false, cursor: null });
+    const captureMatch = url.pathname.match(/^\/admin\/v1\/orgs\/org_1\/workloads\/usp_classify\/captures\/([^/]+)$/);
     if (req.method === "GET" && captureMatch) {
       if (state.captureAuthorizationFailure) {
         return send(403, {
@@ -532,7 +523,7 @@ async function withHostedFixture(fn) {
           request_id: "req_fixture",
         });
     }
-    const evalBase = "/admin/v1/orgs/org_1/projects/proj_1/workloads/usp_classify";
+    const evalBase = "/admin/v1/orgs/org_1/workloads/usp_classify";
     const rawCapture = `${JSON.stringify(state.captures[0])}\n`;
     const rawCaptureSha = createHash("sha256").update(rawCapture).digest("hex");
     if (req.method === "POST" && url.pathname === `${evalBase}/captures/export`) {
@@ -1572,6 +1563,24 @@ describe("understudy CLI", () => {
       const payload = JSON.parse(result.stdout);
       assert.equal(payload.configured, false);
       assert.notEqual(payload.project_slug, "rehearsal");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("saves a manual login without a project and pins only the organization", () => {
+    const home = mkdtempSync(join(tmpdir(), "understudy-login-home-"));
+    const repo = mkdtempSync(join(tmpdir(), "understudy-login-repo-"));
+    try {
+      const result = runWithEnv(
+        ["login", "--json", "--api-key", "sk_test_no_project", "--org", "org_TEST"],
+        { HOME: home, USERPROFILE: home, UNDERSTUDY_TELEMETRY: "0" },
+        repo,
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).project_slug, null);
+      assert.deepEqual(JSON.parse(readFileSync(join(repo, ".understudy", "config.json"), "utf8")), { org_id: "org_TEST" });
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
@@ -3095,16 +3104,24 @@ class ChainOfThought(Predict):
       assert.equal(list.status, 0, list.stderr);
       assert.equal(JSON.parse(list.stdout).workloads.length, 2);
 
+      assert.equal(JSON.parse(list.stdout).org_id, "org_1");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workloads");
+
+      // --project-id is accepted for older scripts, ignored, and noted once.
       const listByProjectId = await runWithEnvAsync(["--json", "workloads", "list", "--project-id", "proj_1"], env, repo);
       assert.equal(listByProjectId.status, 0, listByProjectId.stderr);
-      assert.equal(JSON.parse(listByProjectId.stdout).project_id, "proj_1");
+      assert.equal(JSON.parse(listByProjectId.stdout).workloads.length, 2);
+      assert.equal(listByProjectId.stderr.match(/--project and --project-id are no longer needed/g)?.length, 1);
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workloads");
 
       const create = await runWithEnvAsync(["workloads", "create", "support_triage", "--capture", "--project", "rehearsal"], env, repo);
       assert.equal(create.status, 0, create.stderr);
       assert.match(create.stdout, /Created workload support_triage/);
       assert.equal(requests.at(-1).method, "POST");
-      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/projects/proj_1/workloads");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workloads");
       assert.deepEqual(requests.at(-1).body, { name: "support_triage", capture_enabled: true });
+      assert.match(create.stdout, /gateway probe --provider anthropic --workload support_triage/);
+      assert.doesNotMatch(create.stdout, /--project/);
 
       const show = await runWithEnvAsync(["--json", "workloads", "show", "support_triage"], env, repo);
       assert.equal(show.status, 0, show.stderr);
@@ -3119,7 +3136,7 @@ class ChainOfThought(Predict):
       assert.equal(route.status, 0, route.stderr);
       assert.equal(JSON.parse(route.stdout).route_traffic_pct, 10);
       assert.equal(requests.at(-1).method, "PUT");
-      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/projects/proj_1/workloads/usp_support_triage/route");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workloads/usp_support_triage/route");
       assert.deepEqual(requests.at(-1).body, { model_id: "glm-5.1", route_traffic_pct: 10 });
     });
   });
@@ -3170,7 +3187,7 @@ class ChainOfThought(Predict):
       ], env, repo);
       assert.equal(usage.status, 0, usage.stderr);
       assert.equal(JSON.parse(usage.stdout).groups[0].cache_read_pct, 0.2353);
-      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/projects/proj_1/usage-summary");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/usage-summary");
       assert.equal(requests.at(-1).search, "?window=30d&group_by=workload%2Cday");
 
       const workloadStatus = await runWithEnvAsync([
@@ -3184,7 +3201,7 @@ class ChainOfThought(Predict):
       ], env, repo);
       assert.equal(workloadStatus.status, 0, workloadStatus.stderr);
       assert.equal(JSON.parse(workloadStatus.stdout).workloads[0].route_shares.understudy, 0.1);
-      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/projects/proj_1/workload-status");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workload-status");
       assert.equal(requests.at(-1).search, "?window=6h");
 
       const callCost = await runWithEnvAsync([
@@ -3224,7 +3241,12 @@ class ChainOfThought(Predict):
       assert.equal(breakdownPayload.totals.total_usd, 4.25);
       assert.equal(breakdownPayload.coverage.data_completeness, 0.9833);
       assert.equal(breakdownPayload.future_field, "preserved");
-      assert.equal(requests.at(-1).search, "?window=7d&workload_id=usp_classify");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workloads/usp_classify/cost-breakdown");
+      assert.equal(requests.at(-1).search, "?window=7d");
+
+      const breakdownWithoutWorkload = await runWithEnvAsync(["--json", "reporting", "cost-breakdown"], env, repo);
+      assert.notEqual(breakdownWithoutWorkload.status, 0);
+      assert.match(breakdownWithoutWorkload.stderr, /--workload-id <name-or-id>/);
 
       const balance = await runWithEnvAsync(["--json", "billing", "balance"], env, repo);
       assert.equal(balance.status, 0, balance.stderr);
@@ -3271,8 +3293,8 @@ class ChainOfThought(Predict):
       const humanBreakdown = await runWithEnvAsync([
         "reporting",
         "cost-breakdown",
-        "--project-id",
-        "proj_1",
+        "--workload-id",
+        "classify",
       ], env, repo);
       assert.equal(humanBreakdown.status, 0, humanBreakdown.stderr);
       assert.match(humanBreakdown.stdout, /uncached \$2\.00/);
@@ -3489,7 +3511,7 @@ class ChainOfThought(Predict):
       assert.equal(created.name, "workload-001");
       assert.equal(created.id, "usp_workload-001");
       assert.equal(requests.at(-1).method, "POST");
-      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/projects/proj_1/workloads");
+      assert.equal(requests.at(-1).path, "/admin/v1/orgs/org_1/workloads");
       assert.deepEqual(requests.at(-1).body, { name: "workload-001", capture_enabled: false });
 
       const namedCard = join(cardDir, "named-card.json");
@@ -3793,6 +3815,7 @@ class ChainOfThought(Predict):
       const exported = await runWithEnvAsync([
         "--json", "captures", "export",
         "--request-ids-file", requestIdsPath,
+        "--workload", "classify",
         "--out", outputDirectory,
         "--concurrency", "2",
       ], env, repo);
@@ -3937,13 +3960,17 @@ class ChainOfThought(Predict):
       const summaryRequests = requests.slice(requestCountBeforeSummary);
       const lookup = summaryRequests.find((entry) =>
         entry.path ===
-          "/admin/v1/orgs/org_1/projects/proj_1/traces/trace_alpha/request-ids"
+          "/admin/v1/orgs/org_1/request-logs/traces/trace_alpha"
       );
-      assert.ok(lookup, "trace export should call the trace request-id endpoint");
-      assert.equal(lookup.search, "?workload_id=usp_classify");
+      assert.ok(lookup, "trace export should read the organization trace request log");
+      assert.equal(
+        summaryRequests.some((entry) => entry.path.includes("/projects/")),
+        false,
+        "trace export must not call project routes",
+      );
       assert.equal(
         summaryRequests.some((entry) =>
-          entry.path === "/admin/v1/orgs/org_1/projects/proj_1/captures"
+          entry.path.endsWith("/captures") && entry.method === "GET"
         ),
         false,
         "trace export must not scan the capture catalog",
@@ -4073,7 +4100,7 @@ class ChainOfThought(Predict):
       assert.equal(
         requests.some((entry) =>
           entry.method === "GET" &&
-          entry.path === "/admin/v1/orgs/org_1/projects/proj_1/captures" &&
+          entry.path.endsWith("/captures") &&
           entry.search.includes("cursor=")
         ),
         false,
@@ -4658,7 +4685,9 @@ class ChainOfThought(Predict):
       assert.equal(doctor.status, 0, doctor.stderr);
       const payload = JSON.parse(doctor.stdout);
       assert.equal(payload.ok, true);
-      assert.deepEqual(payload.checks.map((entry) => entry.name), ["credentials", "gateway health", "projects", "project selection", "keys", "models", "workloads"]);
+      assert.deepEqual(payload.checks.map((entry) => entry.name), ["credentials", "gateway health", "keys", "models", "workloads"]);
+      assert.ok(requests.every((entry) => !entry.path.includes("/projects")), "hosted doctor must not call project routes");
+      assert.equal(payload.next_command, "orchestra gateway probe --provider anthropic");
 
       const probeDoctor = await runWithEnvAsync(["--json", "doctor", "--hosted", "--probe"], env, repo);
       assert.equal(probeDoctor.status, 0, probeDoctor.stderr);

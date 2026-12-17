@@ -22,6 +22,12 @@ test('child authentication and attribution replace inherited Anthropic configura
   assert.match(env.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-session-id: session/);
   assert.match(env.ANTHROPIC_CUSTOM_HEADERS, /"repository":"example\/demo"/);
   assert.ok(!env.ANTHROPIC_CUSTOM_HEADERS.includes('old'));
+  // Sessions saved before workloads belonged to the organization keep their project header.
+  assert.match(env.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-project: example/);
+  const { project: _, ...orgSession } = session;
+  const orgEnv = claudeEnvironment({}, orgSession, 'synthetic-key');
+  assert.match(orgEnv.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-workload: docs/);
+  assert.doesNotMatch(orgEnv.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-project|undefined/);
 });
 
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -44,10 +50,12 @@ test('real CLI persists scoped launch, resumes, rejects branch drift, and propag
     const env = {...process.env, HOME:dir, PATH:bin+':'+process.env.PATH, CAPTURE:captured, UNDERSTUDY_TELEMETRY:'0'};
     delete env.UNDERSTUDY_API_KEY; delete env.UNDERSTUDY_GATEWAY_URL;
     const run = (args, extra={}) => spawnSync(process.execPath,[cli,'claude',...args],{cwd:repo,env:{...env,...extra},encoding:'utf8'});
-    const first = run(['--org','org_example','--project','example','--workload','docs','--environment','test','--','-p','hello']);
+    const first = run(['--org','org_example','--workload','docs','--environment','test','--','-p','hello']);
     assert.equal(first.status,0,first.stderr);
+    assert.doesNotMatch(first.stderr,/--project/);
     const sessions=join(dir,'.understudy','claude-sessions'); const file=join(sessions,readdirSync(sessions)[0]);
     const session=JSON.parse(readFileSync(file));
+    assert.equal(session.project,undefined,'new sessions need no project');
     assert.match(session.traceparent,/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
     assert.equal(statSync(file).mode & 0o777,0o600);
     assert.ok(!readFileSync(file,'utf8').includes('synthetic-test-key'));
@@ -56,6 +64,7 @@ test('real CLI persists scoped launch, resumes, rejects branch drift, and propag
     assert.deepEqual(initial.args.slice(0,4),['--setting-sources','','--session-id',session.session_id]);
     assert.equal(initial.key,'synthetic-test-key');
     assert.ok(initial.headers.includes(`traceparent: ${session.traceparent}`));
+    assert.ok(!initial.headers.includes('x-understudy-project'));
     const lock=join(sessions,session.session_id+'.lock');
     writeFileSync(lock,'');
     assert.match(run(['--resume',session.session_id]).stderr,/already running/);

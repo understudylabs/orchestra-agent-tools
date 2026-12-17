@@ -28,7 +28,7 @@ test('customer API accounting preserves failed calls and unknown prices and reje
   const root = mkdtempSync(join(tmpdir(), 'orchestra-account-'));
   const saved = Object.fromEntries(['HOME','UNDERSTUDY_API_KEY','UNDERSTUDY_GATEWAY_URL'].map(key => [key, process.env[key]]));
   const originalFetch = globalThis.fetch;
-  const session = {org:scope.org,project:'example',workload:'example',session_id:'session',traceparent:`00-${scope.traceId}-bbbbbbbbbbbbbbbb-01`,environment:'test',created_at:scope.startedAt,gateway_url:'https://synthetic.example.test'};
+  const session = {org:scope.org,workload:'example',session_id:'session',traceparent:`00-${scope.traceId}-bbbbbbbbbbbbbbbb-01`,environment:'test',created_at:scope.startedAt,gateway_url:'https://synthetic.example.test'};
   let mode = 'missing';
   const cost = call => ({...call,org_id:scope.org,provider:'managed',served_model:'example',unpriced_reason:null,cost_categories:null,coverage:page([]).coverage,generated_at:call.ts,pricing_status:'priced',customer_cost_usd:0.01});
   try {
@@ -39,8 +39,8 @@ test('customer API accounting preserves failed calls and unknown prices and reje
       const url = new URL(String(input));
       let body;
       let status = 200;
-      if (url.pathname.endsWith('/projects')) body = {projects:[{id:'project',slug:'example'}]};
-      else if (url.pathname.endsWith('/workloads')) body = {workloads:[{id:'workload',name:'example',project_id:'project'}]};
+      assert.equal(url.pathname.includes('/projects'),false,'session accounting must not call project routes');
+      if (url.pathname.endsWith(`/orgs/${scope.org}/workloads/example`)) body = {id:'workload',name:'example',project_id:'project'};
       else if (url.pathname.endsWith(`/request-logs/traces/${scope.traceId}`)) {
         assert.equal(url.searchParams.has('session_id'),false);
         assert.equal(url.searchParams.get('request_environment'),'test');

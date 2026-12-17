@@ -4,9 +4,8 @@ import kleur from "kleur";
 
 import { isJsonMode, runAction } from "../internal/output.js";
 import { trackControlPlaneAction } from "../internal/telemetry.js";
-import { resolveProject, type ProjectResolutionOptions } from "../internal/projects.js";
+import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
 import {
-  listWorkloads,
   parseTrafficPct,
   readRouteSnapshot,
   resolveWorkload,
@@ -16,7 +15,7 @@ import {
 } from "../internal/workloads.js";
 import { validateRouteDecisionPacket } from "../route-decision.js";
 
-interface RouteOpts extends ProjectResolutionOptions {}
+interface RouteOpts extends OrgScopeOptions {}
 
 interface SetOpts extends RouteOpts {
   modelId: string;
@@ -76,15 +75,15 @@ export function registerRoutesCommand(program: Command): void {
 
 function addProjectOptions(command: Command): Command {
   return command
-    .option("--project-id <id>", "Project id from `orchestra projects list --json`.")
-    .option("--project <slug>", "Project slug to resolve to an id.")
-    .option("--org <id>", "Org id to use (default: local config or only org in credentials).");
+    .option("--org <id>", "Org id to use (default: local config or only org in credentials).")
+    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
 }
 
 async function runShow(cmd: Command, workloadValue: string, opts: RouteOpts): Promise<void> {
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkloadWithState(project, workloadValue);
-  const payload = routePayload(project.projectId, workload);
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
+  const payload = routePayload(workload.project_id, workload);
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify(payload)}\n`);
     return;
@@ -93,12 +92,12 @@ async function runShow(cmd: Command, workloadValue: string, opts: RouteOpts): Pr
 }
 
 async function runSet(cmd: Command, workloadValue: string, opts: SetOpts): Promise<void> {
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkloadWithState(project, workloadValue);
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
   const trafficPct = parseTrafficPct(opts.trafficPct, 10);
-  const snapshotPath = writeRouteSnapshot(project, workload);
-  const result = await setWorkloadRoute(project, workload, { model_id: opts.modelId, route_traffic_pct: trafficPct });
-  trackControlPlaneAction({ resource: "workload_routes", action: "updated", orgId: project.auth.orgId, projectSlug: project.projectSlug, resultCount: 1 });
+  const snapshotPath = writeRouteSnapshot(auth, workload);
+  const result = await setWorkloadRoute(auth, workload, { model_id: opts.modelId, route_traffic_pct: trafficPct });
+  trackControlPlaneAction({ resource: "workload_routes", action: "updated", orgId: auth.orgId, resultCount: 1 });
   const payload = { ok: true, workload_id: workload.id, workload_name: workload.name, model_id: result.route_model_id ?? result.model_id ?? opts.modelId, route_traffic_pct: result.route_traffic_pct ?? trafficPct, snapshot_path: snapshotPath };
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -110,11 +109,11 @@ async function runSet(cmd: Command, workloadValue: string, opts: SetOpts): Promi
 }
 
 async function runClear(cmd: Command, workloadValue: string, opts: RouteOpts): Promise<void> {
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkloadWithState(project, workloadValue);
-  const snapshotPath = writeRouteSnapshot(project, workload);
-  await setWorkloadRoute(project, workload, { model_id: null });
-  trackControlPlaneAction({ resource: "workload_routes", action: "cleared", orgId: project.auth.orgId, projectSlug: project.projectSlug, resultCount: 0 });
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
+  const snapshotPath = writeRouteSnapshot(auth, workload);
+  await setWorkloadRoute(auth, workload, { model_id: null });
+  trackControlPlaneAction({ resource: "workload_routes", action: "cleared", orgId: auth.orgId, resultCount: 0 });
   const payload = { ok: true, workload_id: workload.id, workload_name: workload.name, model_id: null, route_traffic_pct: 0, snapshot_path: snapshotPath };
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -125,15 +124,15 @@ async function runClear(cmd: Command, workloadValue: string, opts: RouteOpts): P
 }
 
 async function runRollback(cmd: Command, workloadValue: string, opts: RouteOpts): Promise<void> {
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkloadWithState(project, workloadValue);
-  const snapshot = readRouteSnapshot(project.projectId, workload.id);
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
+  const snapshot = readRouteSnapshot(workload.project_id, workload.id);
   const previous = snapshot?.previous ?? { route_model_id: null, route_traffic_pct: null };
   const body = previous.route_model_id
     ? { model_id: previous.route_model_id, route_traffic_pct: previous.route_traffic_pct ?? 10 }
     : { model_id: null };
-  const result = await setWorkloadRoute(project, workload, body);
-  trackControlPlaneAction({ resource: "workload_routes", action: previous.route_model_id ? "updated" : "cleared", orgId: project.auth.orgId, projectSlug: project.projectSlug, resultCount: previous.route_model_id ? 1 : 0 });
+  const result = await setWorkloadRoute(auth, workload, body);
+  trackControlPlaneAction({ resource: "workload_routes", action: previous.route_model_id ? "updated" : "cleared", orgId: auth.orgId, resultCount: previous.route_model_id ? 1 : 0 });
   const payload = {
     ok: true,
     restored_from_snapshot: Boolean(snapshot),
@@ -160,11 +159,9 @@ async function runPromote(cmd: Command, opts: PromoteOpts): Promise<void> {
   if (decision === "evaluate-first" || decision === "local-only") {
     throw new Error("Route packet is evaluate-first, not hosted-promotion-ready. Run local evaluation or pass explicit route inputs after review.");
   }
-  const project = await resolveProject({
-    org: opts.org,
-    projectId: opts.projectId ?? stringValue(packet.project_id),
-    project: opts.project ?? stringValue(packet.project_slug),
-  });
+  // A packet's project fields are no longer needed: workloads resolve across
+  // the organization.
+  const auth = resolveOrgScope(opts);
   const workloadValue = opts.workload ?? stringValue(packet.workload_id) ?? stringValue(packet.workload_name);
   const modelId = opts.modelId ?? stringValue(packet.model_id) ?? stringValue(packet.route_model_id);
   if (!workloadValue || !modelId) {
@@ -173,11 +170,11 @@ async function runPromote(cmd: Command, opts: PromoteOpts): Promise<void> {
   if (!opts.yes) {
     throw new Error("Promoting a route mutates hosted traffic. Re-run with --yes after reviewing the packet.");
   }
-  const workload = await resolveWorkloadWithState(project, workloadValue);
+  const workload = await resolveWorkload(auth, workloadValue);
   const trafficPct = parseTrafficPct(opts.trafficPct ?? numberValue(packet.route_traffic_pct), 10);
-  const snapshotPath = writeRouteSnapshot(project, workload);
-  const result = await setWorkloadRoute(project, workload, { model_id: modelId, route_traffic_pct: trafficPct });
-  trackControlPlaneAction({ resource: "workload_routes", action: "updated", orgId: project.auth.orgId, projectSlug: project.projectSlug, resultCount: 1 });
+  const snapshotPath = writeRouteSnapshot(auth, workload);
+  const result = await setWorkloadRoute(auth, workload, { model_id: modelId, route_traffic_pct: trafficPct });
+  trackControlPlaneAction({ resource: "workload_routes", action: "updated", orgId: auth.orgId, resultCount: 1 });
   const payload = { ok: true, workload_id: workload.id, workload_name: workload.name, model_id: result.route_model_id ?? result.model_id ?? modelId, route_traffic_pct: result.route_traffic_pct ?? trafficPct, snapshot_path: snapshotPath };
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -185,14 +182,6 @@ async function runPromote(cmd: Command, opts: PromoteOpts): Promise<void> {
   }
   process.stdout.write(`${kleur.green("✓")} Promoted route for ${workload.name} (${workload.id})\n`);
   process.stdout.write(`route: ${payload.model_id} at ${payload.route_traffic_pct}%\n`);
-}
-
-async function resolveWorkloadWithState(project: Awaited<ReturnType<typeof resolveProject>>, value: string): Promise<Workload> {
-  if (!value.startsWith("usp_")) {
-    return resolveWorkload(project, value);
-  }
-  const workloads = await listWorkloads(project);
-  return workloads.find((candidate) => candidate.id === value) ?? resolveWorkload(project, value);
 }
 
 function routePayload(projectId: string, workload: Workload) {

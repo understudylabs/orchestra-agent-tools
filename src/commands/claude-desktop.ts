@@ -7,8 +7,7 @@ import { z } from "zod";
 import { readCredentials } from "../config/credentials.js";
 import { ClaudeNativeConfigSchema, hasNativeClaudeSetup, repairNativeClaude } from "../claude-native.js";
 import { desktopCredential, desktopStatus, installDesktop, removeDesktop } from "../claude-desktop.js";
-import { resolveProject } from "../internal/projects.js";
-import { listWorkloads } from "../internal/workloads.js";
+import { noteIgnoredProject } from "../internal/projects.js";
 import { request } from "../internal/http.js";
 import { emitResult, runAction } from "../internal/output.js";
 
@@ -22,9 +21,10 @@ interface DesktopOptions { org?: string; project?: string; workload?: string; mo
 export async function setupClaudeDesktop(opts: DesktopOptions = {}) {
   requireQuit();
   const interactive = Boolean(process.stdin.isTTY);
-  if (!interactive && (!opts.org || !opts.project || !opts.workload || !opts.model?.length || !opts.yes)) {
-    throw new Error("Noninteractive Desktop setup requires --org, --project, --workload, --model and --yes. Run orchestra claude-desktop setup in a terminal for guided setup.");
+  if (!interactive && (!opts.org || !opts.workload || !opts.model?.length || !opts.yes)) {
+    throw new Error("Noninteractive Desktop setup requires --org, --workload, --model and --yes. Run orchestra claude-desktop setup in a terminal for guided setup.");
   }
+  noteIgnoredProject({ project: opts.project });
   if (process.env.UNDERSTUDY_API_KEY || process.env.UNDERSTUDY_GATEWAY_URL) throw new Error("Unset UNDERSTUDY_API_KEY and UNDERSTUDY_GATEWAY_URL for Desktop setup; it validates the saved sign-in used by the credential helper.");
   let credentials = readCredentials();
   if (!credentials || !Object.keys(credentials.orgs).length) throw new Error("Run orchestra login, then orchestra claude-desktop setup to continue.");
@@ -42,18 +42,15 @@ export async function setupClaudeDesktop(opts: DesktopOptions = {}) {
     if (choices.length === 1) return choices[0]!.value;
     return select({ message, choices });
   };
-  const projectSlug = await pick("Desktop project", opts.project, accessible.projects.map(project => ({ name: `${project.name ?? project.slug} (${project.slug})`, value: project.slug })));
-  const project = await resolveProject({ org: accessible.org, project: projectSlug });
-  const workloads = await listWorkloads(project);
-  const workload = await pick("Desktop workload", opts.workload, workloads.map(workload => ({ name: `${workload.name} · capture ${workload.capture_enabled === true ? "enabled" : workload.capture_enabled === false ? "disabled" : "unknown"}`, value: workload.name })));
+  const workload = await pick("Desktop workload", opts.workload, accessible.workloads.map(workload => ({ name: `${workload.name} · capture ${workload.capture_enabled === true ? "enabled" : workload.capture_enabled === false ? "disabled" : "unknown"}`, value: workload.name })));
   const catalog = (await request({ orgId: accessible.org, url: `/admin/v1/orgs/${encodeURIComponent(accessible.org)}/models` }, z.object({ models: z.array(z.object({ id: z.string() })) }))).data.models.filter(model => /^claude-[a-z0-9.-]+$/.test(model.id));
   if (!catalog.length) throw new Error("No supported Claude models are available to this organization. Desktop open-model support is still experimental.");
   const models = opts.model ?? await checkbox({ message: "Models to show in Desktop (select at least one)", choices: catalog.map(model => ({ name: model.id, value: model.id })), required: true });
   if (!models.length || models.some(id => !catalog.some(model => model.id === id))) throw new Error("A selected model is not available for Desktop in this organization.");
   const environment = opts.environment ?? (interactive ? await select({ message: "Desktop traffic", choices: [{ name: "Test (recommended for the Desktop pilot)", value: "test" }, { name: "Production (everyday coding)", value: "production" }] }) : "test");
-  const config = ClaudeNativeConfigSchema.parse({ version: 1, org: accessible.org, project: projectSlug, workload, environment, gateway_url: entry.gateway_url });
+  const config = ClaudeNativeConfigSchema.parse({ version: 1, org: accessible.org, workload, environment, gateway_url: entry.gateway_url });
   if (!opts.yes) {
-    process.stdout.write(`\n${accessible.name} / ${projectSlug} / ${workload} (${environment})\nModels: ${models.join(", ")}\nFuture Desktop requests and responses use this scope and its capture policy. Desktop uses a separate local workspace; claude.ai conversations remain in the original mode. Remove with orchestra claude-desktop remove.\n`);
+    process.stdout.write(`\n${accessible.name} / ${workload} (${environment})\nModels: ${models.join(", ")}\nFuture Desktop requests and responses use this scope and its capture policy. Desktop uses a separate local workspace; claude.ai conversations remain in the original mode. Remove with orchestra claude-desktop remove.\n`);
     if (!await confirm({ message: "Use Orchestra for future Claude Desktop sessions?", default: true })) return;
   }
   const cli = fileURLToPath(new URL("../bin.js", import.meta.url));
@@ -66,7 +63,7 @@ export async function setupClaudeDesktop(opts: DesktopOptions = {}) {
 export function desktopStatusText(result: ReturnType<typeof desktopStatus>) {
   if (!result.configured) return "Claude Desktop: not configured.\nNext: orchestra claude-desktop setup";
   const issues = [...(!result.active ? ["another profile is selected"] : []), ...(result.drift ? ["profile has edits"] : []), ...(!result.credentialAvailable ? ["saved credential is missing or changed"] : []), ...(!result.helperAvailable ? ["credential helper is missing"] : [])];
-  return `Claude Desktop: ${issues.length ? "needs attention — " + issues.join("; ") : "configured"}\n${result.config!.org} / ${result.config!.project} / ${result.config!.workload} (${result.config!.environment})\n${!result.credentialAvailable ? "Next: orchestra login, then orchestra claude-desktop setup" : issues.length ? "Next: orchestra claude-desktop setup; preserve any profile edits before reconfiguring" : "Next: open Desktop → Code and send a test request. Configuration checks do not verify inference or capture."}\nRemove: orchestra claude-desktop remove (quit Desktop first)`;
+  return `Claude Desktop: ${issues.length ? "needs attention — " + issues.join("; ") : "configured"}\n${[result.config!.org, result.config!.project, result.config!.workload].filter(Boolean).join(" / ")} (${result.config!.environment})\n${!result.credentialAvailable ? "Next: orchestra login, then orchestra claude-desktop setup" : issues.length ? "Next: orchestra claude-desktop setup; preserve any profile edits before reconfiguring" : "Next: open Desktop → Code and send a test request. Configuration checks do not verify inference or capture."}\nRemove: orchestra claude-desktop remove (quit Desktop first)`;
 }
 export async function manageClaudeDesktop() {
   const status = desktopStatus();

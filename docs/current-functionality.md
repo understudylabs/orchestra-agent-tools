@@ -31,33 +31,33 @@ orchestra doctor --hosted
 orchestra models list --json
 orchestra workloads list
 orchestra workloads create classify --capture
-orchestra workloads create --from-card .understudy/workload-discovery/workload-card.json --project-id <project-id>
+orchestra workloads create --from-card .understudy/workload-discovery/workload-card.json
 orchestra workloads show classify
 orchestra workloads update classify --capture off
-orchestra workloads route <workload-id> --project-id <project-id> --model-id glm-5.1 --traffic-pct 10
-orchestra workloads route <workload-id> --project-id <project-id> --clear
+orchestra workloads route <workload-id> --model-id glm-5.1 --traffic-pct 10
+orchestra workloads route <workload-id> --clear
 orchestra gateway health
-orchestra gateway probe --provider anthropic --project rehearsal --workload classify
+orchestra gateway probe --provider anthropic --workload classify
 orchestra reporting summary --window 7d --group-by workload
-orchestra reporting usage --project rehearsal --window 7d --group-by workload,day
-orchestra reporting workload-status --project rehearsal --window 24h
+orchestra reporting usage --window 7d --group-by workload,day
+orchestra reporting workload-status --window 24h
 orchestra reporting cost <request-or-upstream-id>
-orchestra reporting cost-breakdown --project rehearsal --window 7d
+orchestra reporting cost-breakdown --workload-id classify --window 7d
 orchestra billing balance
 orchestra billing summary --from 2026-08-01T00:00:00Z --to 2026-09-01T00:00:00Z
 orchestra billing trend --from 2026-08-01T00:00:00Z --to 2026-09-01T00:00:00Z
-orchestra captures list --project rehearsal --workload classify
-orchestra captures get <request-id> --project rehearsal --workload classify
+orchestra captures list --workload classify
+orchestra captures get <request-id> --workload classify
 orchestra captures export <request-id> --out .understudy/captures/<request-id>.json
-orchestra captures export --request-ids-file request-ids.txt --project rehearsal --out .understudy/capture-batch --include-payload --yes
-orchestra traces export <trace-id> --project rehearsal --out .understudy/trace-exports --include-payload --yes
-orchestra traces export --trace-ids-file trace-ids.txt --project rehearsal --out .understudy/trace-exports --include-payload --yes
-orchestra traces export --project rehearsal --workload classify --date 2026-08-29 --out .understudy/trace-exports/day --include-payload --yes
-orchestra evals build --project rehearsal --workload classify --name classification-day --out .understudy/evals/classification-day --yes
-orchestra routes show classify --project rehearsal
-orchestra routes set classify --project rehearsal --model-id glm-5.1 --traffic-pct 10
-orchestra routes clear classify --project rehearsal
-orchestra routes rollback classify --project rehearsal
+orchestra captures export --request-ids-file request-ids.txt --out .understudy/capture-batch --include-payload --yes
+orchestra traces export <trace-id> --out .understudy/trace-exports --include-payload --yes
+orchestra traces export --trace-ids-file trace-ids.txt --out .understudy/trace-exports --include-payload --yes
+orchestra traces export --workload classify --date 2026-08-29 --out .understudy/trace-exports/day --include-payload --yes
+orchestra evals build --workload classify --name classification-day --out .understudy/evals/classification-day --yes
+orchestra routes show classify
+orchestra routes set classify --model-id glm-5.1 --traffic-pct 10
+orchestra routes clear classify
+orchestra routes rollback classify
 orchestra setup-code --client openai --file src/client.ts --json
 orchestra capture-import scan --repo .
 orchestra capture-import compile --source ./local-file-or-folder --json

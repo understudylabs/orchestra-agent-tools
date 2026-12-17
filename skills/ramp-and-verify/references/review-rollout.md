@@ -20,11 +20,10 @@ without this command is a version blocker, not a reason to recreate it.
 Run metadata-only discovery using existing credentials:
 
 ```sh
-orchestra projects list --org <org-id> --json
-orchestra workloads list --org <org-id> --project-id <project-id> --json
+orchestra workloads list --org <org-id> --json
 ```
 
-Choose an exact workload name and ID within one organization/project. The
+Choose an exact workload name and ID within one organization. The
 before and after workload may differ, but record both explicitly. Never derive
 the baseline by removing a suffix from a name. Resolve ambiguous names with
 the user before downloading.

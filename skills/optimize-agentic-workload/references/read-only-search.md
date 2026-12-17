@@ -202,7 +202,7 @@ when it preserves the same comparison contract. Procedure:
    through the gateway:
 
    ```sh
-   orchestra workloads route <workload-id> --project-id <project-id> \
+   orchestra workloads route <workload-id> \
      --model-id glm-5.1 --traffic-pct 100
    orchestra run -- vf-eval agentic-web-search-synthetic --model glm-5.1 -n 8
    ```
@@ -218,7 +218,7 @@ when it preserves the same comparison contract. Procedure:
 5. Clear routes you are done with:
 
    ```sh
-   orchestra workloads route <workload-id> --project-id <project-id> --clear
+   orchestra workloads route <workload-id> --clear
    ```
 
 **A/B fallback prerequisite (generic).** A traffic split sends only the routed

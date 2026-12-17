@@ -28,8 +28,8 @@ import {
 } from "../evals/materialize.js";
 import { request } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { resolveProject, type ProjectResolutionOptions } from "../internal/projects.js";
-import { resolveWorkload } from "../internal/workloads.js";
+import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
+import { orgWorkloadsPath, resolveWorkload } from "../internal/workloads.js";
 import {
   DEFAULT_WORKLOAD_TRACE_CONCURRENCY,
   DEFAULT_WORKLOAD_TRACE_RETRIES,
@@ -40,7 +40,7 @@ import {
   type WorkloadTraceWindow,
 } from "../workload-trace-export.js";
 
-interface WorkloadOpts extends ProjectResolutionOptions {
+interface WorkloadOpts extends OrgScopeOptions {
   workload: string;
 }
 interface CatalogOpts extends WorkloadOpts {
@@ -253,9 +253,9 @@ async function runPublish(cmd: Command, opts: PublishOpts): Promise<void> {
 function addWorkloadOptions(command: Command): Command {
   return command
     .requiredOption("--workload <name-or-id>", "Workload name or id.")
-    .option("--project-id <id>", "Project id from `orchestra projects list --json`.")
-    .option("--project <slug>", "Project slug to resolve to an id.")
-    .option("--org <id>", "Org id (default: local config or only credential org).");
+    .option("--org <id>", "Org id (default: local config or only credential org).")
+    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
 }
 
 function addRecentSelectionOptions(command: Command, nameDescription: string): Command {
@@ -273,10 +273,10 @@ function addRecentSelectionOptions(command: Command, nameDescription: string): C
 }
 
 async function resolveContext(opts: WorkloadOpts) {
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkload(project, opts.workload);
-  const base = `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}/workloads/${encodeURIComponent(workload.id)}`;
-  return { project, workload, base };
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, opts.workload);
+  const base = orgWorkloadsPath(auth.orgId, workload.id);
+  return { auth, workload, base };
 }
 
 async function runGuidedCreate(cmd: Command, opts: GuidedCreateOpts): Promise<void> {
@@ -325,7 +325,7 @@ async function runGuidedCreate(cmd: Command, opts: GuidedCreateOpts): Promise<vo
 
   const payload = {
     ok: true,
-    project_id: catalog.project.projectId,
+    project_id: catalog.workload.project_id,
     workload_id: catalog.workload.id,
     selection: catalog.response.selection,
     cohort,
@@ -402,7 +402,7 @@ async function runBuildWithLease(
     projectId: currentIdentity.project_id,
     workloadId: currentIdentity.workload_id,
     outputDirectory: staging,
-    gatewayUrl: context.project.auth.gatewayUrl,
+    gatewayUrl: context.auth.gatewayUrl,
     concurrency,
     retries,
     reuseStoredWindow: opts.date === undefined,
@@ -456,7 +456,7 @@ function emitWorkloadBuildResult(cmd: Command, output: string, project: Workload
 async function fetchCatalog(opts: Omit<CatalogOpts, "from" | "to">, from: string, to: string) {
   const limit = parseLimit(opts.limit);
   validateStatusCode(opts.statusCode);
-  const { project, workload, base } = await resolveContext(opts);
+  const { auth, workload, base } = await resolveContext(opts);
   const params = new URLSearchParams({ from, to, limit: String(limit), sample_seed: opts.seed });
   if (opts.requestedModel) params.set("requested_model", opts.requestedModel);
   if (opts.servedModel) params.set("served_model", opts.servedModel);
@@ -464,10 +464,10 @@ async function fetchCatalog(opts: Omit<CatalogOpts, "from" | "to">, from: string
   if (opts.requiresTools) params.set("requires_tools", "true");
   if (opts.requiresStructuredOutput) params.set("requires_structured_output", "true");
   const response = await request(
-    { url: `${base}/eval-capture-catalog?${params}`, orgId: project.auth.orgId, signal: AbortSignal.timeout(60_000) },
+    { url: `${base}/eval-capture-catalog?${params}`, orgId: auth.orgId, signal: AbortSignal.timeout(60_000) },
     CatalogResponseSchema,
   );
-  return { project, workload, base, response: response.data };
+  return { auth, workload, base, response: response.data };
 }
 
 async function createCohort(
@@ -476,7 +476,7 @@ async function createCohort(
   description?: string,
 ) {
   const response = await request({
-    url: `${context.base}/eval-cohorts`, method: "POST", orgId: context.project.auth.orgId,
+    url: `${context.base}/eval-cohorts`, method: "POST", orgId: context.auth.orgId,
     signal: AbortSignal.timeout(60_000),
     body: {
       name,
@@ -500,7 +500,7 @@ async function materializeCohort(
         url: `${context.base}/eval-cohorts/${encodeURIComponent(cohortId)}/export`,
         method: "POST",
         body: { expires_seconds: EXPORT_EXPIRES_SECONDS },
-        orgId: context.project.auth.orgId,
+        orgId: context.auth.orgId,
         signal: AbortSignal.timeout(60_000),
       },
       CohortExportSchema,
@@ -512,7 +512,7 @@ async function materializeCohort(
     return response.data;
   };
   const exportData = await createExport();
-  return downloadExport(exportData, context.workload.id, out, context.project.auth.gatewayUrl, createExport);
+  return downloadExport(exportData, context.workload.id, out, context.auth.gatewayUrl, createExport);
 }
 
 function printCatalogSummary(workloadName: string, captures: CatalogItem[]): void {
@@ -523,13 +523,13 @@ function printCatalogSummary(workloadName: string, captures: CatalogItem[]): voi
 }
 
 async function runCatalog(cmd: Command, opts: CatalogOpts): Promise<void> {
-  const { project, workload, response } = await fetchCatalog(
+  const { workload, response } = await fetchCatalog(
     opts,
     parseIsoOption("--from", opts.from),
     parseIsoOption("--to", opts.to),
   );
   const payload = {
-    project_id: project.projectId,
+    project_id: workload.project_id,
     workload_id: workload.id,
     ...response,
   };
@@ -547,12 +547,12 @@ async function runCatalog(cmd: Command, opts: CatalogOpts): Promise<void> {
 async function runCohortCreate(cmd: Command, opts: CohortCreateOpts): Promise<void> {
   const catalog = CatalogResponseSchema.parse(JSON.parse(readFileSync(opts.fromCatalog, "utf8")));
   if (catalog.captures.length === 0) throw new Error("The saved catalog has no captures to freeze.");
-  const { project, workload, base } = await resolveContext(opts);
+  const { auth, workload, base } = await resolveContext(opts);
   const response = await request(
     {
       url: `${base}/eval-cohorts`,
       method: "POST",
-      orgId: project.auth.orgId,
+      orgId: auth.orgId,
       body: {
         name: opts.name,
         selection: {
@@ -569,7 +569,7 @@ async function runCohortCreate(cmd: Command, opts: CohortCreateOpts): Promise<vo
     },
     CohortSchema,
   );
-  const payload = { ok: true, project_id: project.projectId, workload_id: workload.id, cohort: response.data };
+  const payload = { ok: true, project_id: workload.project_id, workload_id: workload.id, cohort: response.data };
   if (isJsonMode(cmd)) process.stdout.write(`${JSON.stringify(payload)}\n`);
   else process.stdout.write(`${kleur.green("✓")} Froze cohort ${response.data.id} (${response.data.capture_count} captures, sha256=${response.data.cohort_sha256}).\n`);
 }
@@ -578,14 +578,14 @@ async function runCohortExport(cmd: Command, cohortId: string, opts: CohortExpor
   if (!opts.yes) {
     throw new Error("Cohort files may contain prompts/completions. Re-run with --yes to download them locally.");
   }
-  const { project, workload, base } = await resolveContext(opts);
+  const { auth, workload, base } = await resolveContext(opts);
   const createExport = async () => {
     const response = await request(
       {
         url: `${base}/eval-cohorts/${encodeURIComponent(cohortId)}/export`,
         method: "POST",
         body: { expires_seconds: EXPORT_EXPIRES_SECONDS },
-        orgId: project.auth.orgId,
+        orgId: auth.orgId,
         signal: AbortSignal.timeout(60_000),
       },
       CohortExportSchema,
@@ -594,7 +594,7 @@ async function runCohortExport(cmd: Command, cohortId: string, opts: CohortExpor
     return response.data;
   };
   const firstExport = await createExport();
-  const payload = await downloadExport(firstExport, workload.id, opts.out, project.auth.gatewayUrl, async () => {
+  const payload = await downloadExport(firstExport, workload.id, opts.out, auth.gatewayUrl, async () => {
     const refreshed = await createExport();
     assertEquivalentExport(firstExport, refreshed);
     return refreshed;
@@ -615,8 +615,8 @@ function writeJson(path: string, value: unknown): void {
 
 function identityFromContext(context: Awaited<ReturnType<typeof resolveContext>>) {
   return {
-    org_id: context.project.auth.orgId,
-    project_id: context.project.projectId,
+    org_id: context.auth.orgId,
+    project_id: context.workload.project_id,
     workload_id: context.workload.id,
     workload_name: context.workload.name,
   };

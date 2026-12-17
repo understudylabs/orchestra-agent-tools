@@ -3,10 +3,11 @@ import kleur from "kleur";
 
 import { request } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { resolveProject, type ProjectResolutionOptions } from "../internal/projects.js";
+import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
 import { trackControlPlaneAction } from "../internal/telemetry.js";
 import {
   listWorkloads,
+  orgWorkloadsPath,
   parseTrafficPct,
   readWorkloadCardName,
   resolveWorkload,
@@ -19,7 +20,7 @@ import {
 const CreateWorkloadResponseSchema = WorkloadSchema;
 const UpdateWorkloadResponseSchema = WorkloadSchema;
 
-interface WorkloadOpts extends ProjectResolutionOptions {}
+interface WorkloadOpts extends OrgScopeOptions {}
 
 interface CreateOpts extends WorkloadOpts {
   capture?: boolean;
@@ -40,16 +41,16 @@ interface RouteOpts extends WorkloadOpts {
 export function registerWorkloadsCommand(program: Command): void {
   const workloads = program
     .command("workloads")
-    .description("Manage project workload route configuration.");
+    .description("Manage workloads and their routes in your organization.");
 
   addProjectOptions(workloads.command("list")
-    .description("List workloads in a project."))
+    .description("List workloads in your organization."))
     .action(async function (this: Command, opts: WorkloadOpts) {
       await runAction(this, () => runList(this, opts));
     });
 
   addProjectOptions(workloads.command("create [name]")
-    .description("Create a workload in a project.")
+    .description("Create a workload in your organization.")
     .option("--from-card <path>", "Register a workload using name from a local workload-card.json.")
     .option("--capture", "Enable hosted capture for this workload.")
     .option("--no-capture", "Disable hosted capture for this workload."))
@@ -83,24 +84,23 @@ export function registerWorkloadsCommand(program: Command): void {
 
 function addProjectOptions(command: Command): Command {
   return command
-    .option("--project-id <id>", "Project id from `orchestra projects list --json`.")
-    .option("--project <slug>", "Project slug to resolve to an id.")
-    .option("--org <id>", "Org id to use (default: local config or only org in credentials).");
+    .option("--org <id>", "Org id to use (default: local config or only org in credentials).")
+    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
 }
 
 async function runList(cmd: Command, opts: WorkloadOpts): Promise<void> {
-  const project = await resolveProject(opts);
-  const workloads = await listWorkloads(project);
+  const auth = resolveOrgScope(opts);
+  const workloads = await listWorkloads(auth);
   trackControlPlaneAction({
     resource: "workloads",
     action: "listed",
-    orgId: project.auth.orgId,
-    projectSlug: project.projectSlug,
+    orgId: auth.orgId,
     resultCount: workloads.length,
   });
 
   if (isJsonMode(cmd)) {
-    process.stdout.write(`${JSON.stringify({ project_id: project.projectId, project_slug: project.projectSlug, workloads })}\n`);
+    process.stdout.write(`${JSON.stringify({ org_id: auth.orgId, workloads })}\n`);
     return;
   }
   printWorkloadTable(workloads);
@@ -115,12 +115,12 @@ async function runCreate(cmd: Command, name: string | undefined, opts: CreateOpt
     throw new Error("Pass a workload name or --from-card <path>.");
   }
   validateWorkloadName(resolvedName);
-  const project = await resolveProject(opts);
+  const auth = resolveOrgScope(opts);
   const captureEnabled = Boolean(opts.capture);
   const res = await request(
     {
-      url: `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}/workloads`,
-      orgId: project.auth.orgId,
+      url: orgWorkloadsPath(auth.orgId),
+      orgId: auth.orgId,
       method: "POST",
       body: { name: resolvedName, capture_enabled: captureEnabled },
     },
@@ -129,8 +129,7 @@ async function runCreate(cmd: Command, name: string | undefined, opts: CreateOpt
   trackControlPlaneAction({
     resource: "workloads",
     action: "created",
-    orgId: project.auth.orgId,
-    projectSlug: project.projectSlug,
+    orgId: auth.orgId,
   });
 
   if (isJsonMode(cmd)) {
@@ -139,17 +138,17 @@ async function runCreate(cmd: Command, name: string | undefined, opts: CreateOpt
   }
   process.stdout.write(`${kleur.green("✓")} Created workload ${kleur.bold(res.data.name)} (${res.data.id})\n`);
   process.stdout.write(`capture: ${res.data.capture_enabled ? "on" : "off"}\n`);
-  process.stdout.write(`next: orchestra gateway probe --provider anthropic --project ${project.projectSlug ?? project.projectId} --workload ${res.data.name}\n`);
+  process.stdout.write(`next: orchestra gateway probe --provider anthropic --workload ${res.data.name}\n`);
 }
 
 async function runShow(cmd: Command, workloadValue: string, opts: WorkloadOpts): Promise<void> {
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkload(project, workloadValue);
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
   if (isJsonMode(cmd)) {
-    process.stdout.write(`${JSON.stringify({ project_id: project.projectId, workload })}\n`);
+    process.stdout.write(`${JSON.stringify({ project_id: workload.project_id, workload })}\n`);
     return;
   }
-  printWorkloadBlock(project.projectId, workload);
+  printWorkloadBlock(workload.project_id, workload);
 }
 
 async function runUpdate(cmd: Command, workloadValue: string, opts: UpdateOpts): Promise<void> {
@@ -161,16 +160,16 @@ async function runUpdate(cmd: Command, workloadValue: string, opts: UpdateOpts):
     throw new Error("Expected --capture on|off.");
   }
 
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkload(project, workloadValue);
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
   const body: Record<string, unknown> = {};
   if (opts.name) body.name = opts.name;
   if (opts.capture) body.capture_enabled = opts.capture === "on";
 
   const res = await request(
     {
-      url: `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}/workloads/${encodeURIComponent(workload.id)}`,
-      orgId: project.auth.orgId,
+      url: orgWorkloadsPath(auth.orgId, workload.id),
+      orgId: auth.orgId,
       method: "PATCH",
       body,
     },
@@ -179,8 +178,7 @@ async function runUpdate(cmd: Command, workloadValue: string, opts: UpdateOpts):
   trackControlPlaneAction({
     resource: "workloads",
     action: "updated",
-    orgId: project.auth.orgId,
-    projectSlug: project.projectSlug,
+    orgId: auth.orgId,
   });
 
   if (isJsonMode(cmd)) {
@@ -198,17 +196,16 @@ async function runRoute(cmd: Command, workloadValue: string, opts: RouteOpts): P
   if (!opts.clear && !opts.modelId) {
     throw new Error("Pass --model-id <id> to set a route or --clear to remove it.");
   }
-  const project = await resolveProject(opts);
-  const workload = await resolveWorkload(project, workloadValue);
+  const auth = resolveOrgScope(opts);
+  const workload = await resolveWorkload(auth, workloadValue);
   const body = opts.clear
     ? { model_id: null }
     : { model_id: opts.modelId!, route_traffic_pct: parseTrafficPct(opts.trafficPct, 10) };
-  const result = await setWorkloadRoute(project, workload, body);
+  const result = await setWorkloadRoute(auth, workload, body);
   trackControlPlaneAction({
     resource: "workload_routes",
     action: opts.clear ? "cleared" : "updated",
-    orgId: project.auth.orgId,
-    projectSlug: project.projectSlug,
+    orgId: auth.orgId,
     resultCount: opts.clear ? 0 : 1,
   });
 
@@ -227,7 +224,7 @@ function validateWorkloadName(name: string): void {
 
 function printWorkloadTable(workloads: Workload[]): void {
   if (workloads.length === 0) {
-    process.stdout.write(`${kleur.gray("No workloads in this project.")} Run ${kleur.cyan("orchestra workloads create <name>")} to create one.\n`);
+    process.stdout.write(`${kleur.gray("No workloads in this organization.")} Run ${kleur.cyan("orchestra workloads create <name>")} to create one.\n`);
     return;
   }
   const rows = workloads.map((w) => ({

@@ -16,8 +16,8 @@ import { request, UnderstudyApiError } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
 import { acquireEvalBuildLease } from "../evals/build-state.js";
 import {
-  resolveProject,
-  type ProjectResolutionOptions,
+  resolveOrgScope,
+  type OrgScopeOptions,
 } from "../internal/projects.js";
 import { resolveWorkload } from "../internal/workloads.js";
 import {
@@ -37,12 +37,25 @@ const MAX_EXPORT_RETRIES = 5;
 const MAX_BATCH_TRACE_IDS = 100_000;
 const MAX_TRACE_REQUEST_IDS = 100_000;
 
-const TraceRequestIdsResponseSchema = z.object({
+// Subset of the organization request-log trace page this command reads.
+const TraceCallSchema = z.object({
+  request_id: z.string(),
+  project_id: z.string(),
+  workload_id: z.string(),
+}).passthrough();
+const TraceRequestPageSchema = z.object({
   trace_id: z.string(),
-  request_ids: z.array(z.string()),
+  groups: z.array(z.object({ calls: z.array(TraceCallSchema) }).passthrough()),
+  next_cursor: z.string().nullable(),
 }).passthrough();
 
-interface TraceExportOpts extends ProjectResolutionOptions {
+interface TraceRequests {
+  requestIds: string[];
+  workloadIdByRequest: Map<string, string>;
+  projectIds: Set<string>;
+}
+
+interface TraceExportOpts extends OrgScopeOptions {
   workload?: string;
   out: string;
   traceIdsFile?: string;
@@ -70,10 +83,10 @@ export function registerHostedTraceExportCommand(traces: Command): void {
     .option("--trace-ids-file <path>", "Batch export: one explicit trace id per line.")
     .option("--date <YYYY-MM-DD>", "Workload mode: one complete UTC calendar day.")
     .option("--last <duration>", "Workload mode: rolling window (currently exactly 1d).")
-    .option("--project-id <id>", "Project id from `orchestra projects list --json`.")
-    .option("--project <slug>", "Project slug to resolve to an id.")
-    .option("--workload <name-or-id>", "Optional workload name or id.")
+    .option("--workload <name-or-id>", "Workload name or id (required for workload-day export).")
     .option("--org <id>", "Org id to use (default: local config or only org in credentials).")
+    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.")
     .option("--concurrency <n>", `Capture-fetch concurrency, max ${MAX_EXPORT_CONCURRENCY}.`, String(DEFAULT_EXPORT_CONCURRENCY))
     .option("--retries <n>", `Retries for transient lookup or capture failures, max ${MAX_EXPORT_RETRIES}.`, String(DEFAULT_EXPORT_RETRIES))
     .option("--no-resume", "Explicit trace mode: re-download capture files that already exist.")
@@ -127,9 +140,9 @@ async function runTraceExport(
   const requested = traceIdsFile
     ? readTraceIds(traceIdsFile)
     : { traceIds: [traceId!], inputCount: 1 };
-  const project = await resolveProject(opts);
+  const auth = resolveOrgScope(opts);
   const workload = opts.workload
-    ? await resolveWorkload(project, opts.workload)
+    ? await resolveWorkload(auth, opts.workload)
     : null;
   const outputDirectory = resolveBatchOutputDirectory(opts.out);
   const failureManifest = join(outputDirectory, "failed-trace-ids.txt");
@@ -138,13 +151,13 @@ async function runTraceExport(
 
   for (const selectedTraceId of requested.traceIds) {
     try {
-      const requestIds = await fetchTraceRequestIdsWithRetry(
-        project.auth.orgId,
-        project.projectId,
+      const trace = await fetchTraceRequestIdsWithRetry(
+        auth.orgId,
         selectedTraceId,
         workload?.id,
         retries,
       );
+      const { requestIds } = trace;
       const traceOutputDirectory = batchMode
         ? join(outputDirectory, traceDirectoryName(selectedTraceId))
         : outputDirectory;
@@ -156,9 +169,9 @@ async function runTraceExport(
         concurrency,
         retries,
         resume: opts.resume !== false,
-        orgId: project.auth.orgId,
-        projectId: project.projectId,
+        orgId: auth.orgId,
         workloadId: workload?.id,
+        workloadIdByRequest: trace.workloadIdByRequest,
         onProgress: isJsonMode(cmd)
           ? undefined
           : (completed, total) => {
@@ -172,7 +185,7 @@ async function runTraceExport(
       writeTraceManifest(
         traceOutputDirectory,
         selectedTraceId,
-        project.projectId,
+        workload?.project_id ?? (trace.projectIds.size === 1 ? [...trace.projectIds][0]! : null),
         workload?.id,
         requestIds,
         batch,
@@ -292,14 +305,14 @@ async function runWorkloadTraceExport(cmd: Command, opts: TraceExportOpts): Prom
   const outputDirectory = resolve(opts.out);
   const releaseOutputLease = acquireEvalBuildLease(outputDirectory);
   try {
-    const project = await resolveProject(opts);
-    const workload = await resolveWorkload(project, opts.workload);
+    const auth = resolveOrgScope(opts);
+    const workload = await resolveWorkload(auth, opts.workload);
     const result = await exportWorkloadTraceWindow({
-      orgId: project.auth.orgId,
-      projectId: project.projectId,
+      orgId: auth.orgId,
+      projectId: workload.project_id,
       workloadId: workload.id,
       outputDirectory,
-      gatewayUrl: project.auth.gatewayUrl,
+      gatewayUrl: auth.gatewayUrl,
       concurrency,
       retries,
       reuseStoredWindow: opts.date === undefined,
@@ -324,8 +337,8 @@ async function runWorkloadTraceExport(cmd: Command, opts: TraceExportOpts): Prom
       process.stdout.write(`${JSON.stringify({
         ok: true,
         mode: "workload_window",
-        org_id: project.auth.orgId,
-        project_id: project.projectId,
+        org_id: auth.orgId,
+        project_id: workload.project_id,
         workload_id: workload.id,
         output_directory: result.outputDirectory,
         source,
@@ -349,16 +362,14 @@ async function runWorkloadTraceExport(cmd: Command, opts: TraceExportOpts): Prom
 
 async function fetchTraceRequestIdsWithRetry(
   orgId: string,
-  projectId: string,
   traceId: string,
   workloadId: string | undefined,
   retries: number,
-): Promise<string[]> {
+): Promise<TraceRequests> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await fetchTraceRequestIds(
         orgId,
-        projectId,
         traceId,
         workloadId,
       );
@@ -373,29 +384,45 @@ async function fetchTraceRequestIdsWithRetry(
 
 async function fetchTraceRequestIds(
   orgId: string,
-  projectId: string,
   traceId: string,
   workloadId?: string,
-): Promise<string[]> {
-  const base =
-    `/admin/v1/orgs/${orgId}/projects/${encodeURIComponent(projectId)}` +
-    `/traces/${encodeURIComponent(traceId)}/request-ids`;
-  const params = new URLSearchParams();
-  if (workloadId) params.set("workload_id", workloadId);
-  const url = params.size > 0 ? `${base}?${params}` : base;
-  const res = await request({ url, orgId }, TraceRequestIdsResponseSchema);
-  if (res.data.trace_id !== traceId) {
-    throw new Error(
-      `Trace lookup returned trace_id=${res.data.trace_id} for requested trace_id=${traceId}.`,
-    );
-  }
-  return normalizeTraceRequestIds(res.data.request_ids);
+): Promise<TraceRequests> {
+  const requestIds: string[] = [];
+  const workloadIdByRequest = new Map<string, string>();
+  const projectIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const params = new URLSearchParams({ request_environment: "all", limit: "100" });
+    if (cursor) params.set("cursor", cursor);
+    const url = `/admin/v1/orgs/${encodeURIComponent(orgId)}/request-logs/traces/${encodeURIComponent(traceId)}?${params}`;
+    const res: { data: z.infer<typeof TraceRequestPageSchema> } = await request({ url, orgId }, TraceRequestPageSchema);
+    if (res.data.trace_id !== traceId) {
+      throw new Error(
+        `Trace lookup returned trace_id=${res.data.trace_id} for requested trace_id=${traceId}.`,
+      );
+    }
+    for (const call of res.data.groups.flatMap((group) => group.calls)) {
+      if (workloadId && call.workload_id !== workloadId) continue;
+      if (workloadIdByRequest.has(call.request_id)) continue;
+      requestIds.push(call.request_id);
+      workloadIdByRequest.set(call.request_id, call.workload_id);
+      projectIds.add(call.project_id);
+      if (requestIds.length > MAX_TRACE_REQUEST_IDS) break;
+    }
+    cursor = res.data.next_cursor;
+    if (cursor !== null) {
+      if (!cursor || seenCursors.has(cursor)) throw new Error("Trace lookup returned an invalid or repeated cursor.");
+      seenCursors.add(cursor);
+    }
+  } while (cursor !== null && requestIds.length <= MAX_TRACE_REQUEST_IDS);
+  return { requestIds: normalizeTraceRequestIds(requestIds), workloadIdByRequest, projectIds };
 }
 
 function writeTraceManifest(
   outputDirectory: string,
   traceId: string,
-  projectId: string,
+  projectId: string | null,
   workloadId: string | undefined,
   requestIds: string[],
   batch: CaptureBatchExportSummary,

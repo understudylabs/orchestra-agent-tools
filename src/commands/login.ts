@@ -112,7 +112,7 @@ export function registerLoginCommand(program: Command): void {
     )
     .option(
       "--api-key <key>",
-      "Non-interactive escape hatch: save an sk_* directly. Prefer UNDERSTUDY_API_KEY in the environment or `--api-key -` (read from stdin) so the key stays off argv. Requires --org and --project.",
+      "Non-interactive escape hatch: save an sk_* directly. Prefer UNDERSTUDY_API_KEY in the environment or `--api-key -` (read from stdin) so the key stays off argv. Requires --org.",
     )
     .option(
       "--org <id>",
@@ -120,7 +120,7 @@ export function registerLoginCommand(program: Command): void {
     )
     .option(
       "--project <slug>",
-      "Non-interactive escape hatch: default project slug for --api-key.",
+      "Deprecated and optional: workloads belong to your organization.",
     )
     .option(
       "--gateway-url <url>",
@@ -229,9 +229,9 @@ function runManualLogin(
     opts.apiKey === "-"
       ? readFileSync(0, "utf8").trim()
       : (opts.apiKey ?? process.env.UNDERSTUDY_API_KEY);
-  if (!apiKey || !opts.org || !opts.project) {
+  if (!apiKey || !opts.org) {
     throw new Error(
-      "Manual login requires --api-key (or UNDERSTUDY_API_KEY), --org, and --project. For normal sign-in, run `orchestra login` with no flags.",
+      "Manual login requires --api-key (or UNDERSTUDY_API_KEY) and --org. For normal sign-in, run `orchestra login` with no flags.",
     );
   }
   if (!apiKey.startsWith("sk_")) {
@@ -244,7 +244,7 @@ function runManualLogin(
     credential_type: "api_key",
     credential: apiKey,
     org_id: opts.org,
-    default_project: { slug: opts.project },
+    ...(opts.project ? { default_project: { slug: opts.project } } : {}),
     gateway_url: gatewayUrl,
   };
 }
@@ -498,19 +498,19 @@ function saveApiKeyResult(
   }
   writeCredentials(next);
 
-  if (orgId && result.default_project) {
+  if (orgId) {
     const target = `${PROJECT_CONFIG_DIR}/config.json`;
     if (isGlobalProjectConfigPath(target)) {
       // Running from `$HOME`: `.understudy/` there is the global config
       // dir, not a project. Credentials are saved; the project pin waits
       // for a real repo.
       process.stderr.write(
-        "note: current directory is your home directory, so no project config was written. cd into your project and run `orchestra projects use <slug>`.\n",
+        "note: current directory is your home directory, so no repository config was written. Run orchestra login from your repository to pin this organization there.\n",
       );
     } else {
       writeProjectConfig(target, {
         org_id: orgId,
-        project_slug: result.default_project.slug,
+        ...(result.default_project ? { project_slug: result.default_project.slug } : {}),
       });
     }
   }

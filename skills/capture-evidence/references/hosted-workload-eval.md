@@ -19,7 +19,6 @@ prompts, completions, and tool payloads, obtain approval, then run:
 
 ```sh
 orchestra evals build \
-  --project <project> \
   --workload <workload> \
   --name <eval-name> \
   --out .understudy/evals/<eval-dir> \

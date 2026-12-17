@@ -104,10 +104,10 @@ node dist/bin.js status --json
    Orchestra sign-in email and pass the code to `orchestra login --code`. Read
    only that email, and do not persist the code anywhere else.
 
-3. Confirm project/key readiness:
+3. Confirm workload/key readiness:
 
    ```sh
-   orchestra projects list --json
+   orchestra workloads list --json
    orchestra keys list --json
    ```
 
@@ -169,9 +169,9 @@ models by public id.
    then clear:
 
    ```sh
-   orchestra workloads create --project-id <project-id> \
+   orchestra workloads create \
      --from-card .understudy/workload-discovery/workload-card.json
-   orchestra workloads route <workload-name> --project-id <project-id> --clear
+   orchestra workloads route <workload-name> --clear
    ```
 
    Use the card's `workload_name` when set, otherwise its `workload_id`, as
@@ -248,7 +248,7 @@ comparing a workload's quality and cost across the split.
    card id that was never registered returns not-found.
 
    ```sh
-   orchestra workloads create --project-id <project-id> \
+   orchestra workloads create \
      --from-card .understudy/workload-discovery/workload-card.json
    ```
 
@@ -261,7 +261,7 @@ comparing a workload's quality and cost across the split.
    name create used (card `workload_name` or `workload_id`):
 
    ```sh
-   orchestra workloads route <workload-name> --project-id <project-id> --model-id gemma-4-12b --traffic-pct 30
+   orchestra workloads route <workload-name> --model-id gemma-4-12b --traffic-pct 30
    ```
 
    Clearing the route (`--clear` in place of the model/traffic flags) returns the

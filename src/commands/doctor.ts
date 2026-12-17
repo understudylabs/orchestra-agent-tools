@@ -6,7 +6,7 @@ import { readCredentials } from "../config/credentials.js";
 import { readProjectConfig } from "../config/index.js";
 import { request, resolveAuth } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { listProjects, resolveProject } from "../internal/projects.js";
+import { noteIgnoredProject } from "../internal/projects.js";
 import { listWorkloads } from "../internal/workloads.js";
 
 const ListKeysResponseSchema = z.object({ keys: z.array(z.unknown()) }).passthrough();
@@ -32,8 +32,8 @@ export function registerDoctorCommand(
     .option("--json", "Output JSON")
     .option("--hosted", "Check hosted Orchestra readiness without provider calls.")
     .option("--probe", "After hosted checks pass, run one explicit tiny gateway probe.")
-    .option("--project-id <id>", "Project id for hosted checks.")
-    .option("--project <slug>", "Project slug for hosted checks.")
+    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.")
     .option("--org <id>", "Org id to use.")
     .action(async function (this: Command, opts: DoctorOpts) {
       if (!opts.hosted) {
@@ -49,6 +49,7 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
   let nextCommand = "orchestra login --email you@company.com";
   let auth: ReturnType<typeof resolveAuth> | null = null;
 
+  noteIgnoredProject(opts);
   try {
     readCredentials();
     auth = resolveAuth(opts.org ?? readProjectConfig()?.org_id);
@@ -63,18 +64,6 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
     if (!res.ok) throw new Error(`status ${res.status}`);
   });
 
-  await check("projects", checks, async () => {
-    const projects = await listProjects(auth!);
-    if (projects.length === 0) {
-      throw new Error("no projects");
-    }
-  });
-
-  let projectResolved: Awaited<ReturnType<typeof resolveProject>> | null = null;
-  await check("project selection", checks, async () => {
-    projectResolved = await resolveProject({ org: opts.org, projectId: opts.projectId, project: opts.project });
-  });
-
   await check("keys", checks, async () => {
     await request({ url: `/admin/v1/orgs/${auth!.orgId}/api_keys`, orgId: auth!.orgId }, ListKeysResponseSchema);
   });
@@ -84,13 +73,10 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
   });
 
   await check("workloads", checks, async () => {
-    if (!projectResolved) throw new Error("project not resolved");
-    await listWorkloads(projectResolved);
+    await listWorkloads(auth!);
   });
 
-  const resolvedForNext = projectResolved as Awaited<ReturnType<typeof resolveProject>> | null;
-  const projectLabel = resolvedForNext?.projectSlug ?? resolvedForNext?.projectId ?? "rehearsal";
-  nextCommand = `orchestra gateway probe --provider anthropic --project ${projectLabel}`;
+  nextCommand = "orchestra gateway probe --provider anthropic";
 
   if (opts.probe && checks.every((entry) => entry.ok)) {
     await check("gateway probe", checks, async () => {
@@ -101,7 +87,6 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
           "content-type": "application/json",
           "x-api-key": auth!.token,
           "anthropic-version": "2023-06-01",
-          ...(resolvedForNext?.projectSlug ? { "x-understudy-project": resolvedForNext.projectSlug } : {}),
         },
         body: JSON.stringify({
           model: "claude-3-5-haiku-latest",

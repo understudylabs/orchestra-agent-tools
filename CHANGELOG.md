@@ -13,6 +13,18 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [Unreleased]
+
+### Changed
+
+- Workload commands no longer need a project. `workloads`, `routes`, `captures`, `traces export`, `evals build`, `evals catalog`, `evals publish`, `reporting` and `traces review-rollout` call organization routes, and workload names resolve across your organization the same way the gateway resolves them. `--project` and `--project-id` are still accepted, ignored, and print a one-line notice.
+- `orchestra claude-setup` and Claude Desktop setup create or pick a workload in your organization instead of creating a coding project for each person. Saved setups that name a project keep working.
+- `orchestra claude` and `orchestra codex` start new sessions without `--project`. Session accounting and reconciliation look up the workload in the organization and read per-request costs from organization routes. Older sessions that recorded a project still resume and are accounted as before.
+- `orchestra captures list` now needs `--workload`, because captures are listed per workload. `captures get` and `captures export` without `--workload` look up which workload served each request.
+- `orchestra reporting cost-breakdown` now needs `--workload-id <name-or-id>`. For every workload at once, use `orchestra reporting summary --group-by workload`.
+- `orchestra reporting usage` and `workload-status` cover the whole organization.
+- `orchestra doctor --hosted` no longer checks projects, and `orchestra login --api-key` no longer requires `--project`.
+
 ## [0.11.1] — 2026-12-16
 
 ### Fixed

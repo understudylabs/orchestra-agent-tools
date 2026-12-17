@@ -10,12 +10,12 @@ const cli = resolve("dist/bin.js");
 const orgId = "org_synthetic_search";
 const projectId = "proj_synthetic_search";
 const workloadId = "usp_synthetic_search";
-const projectBase = `/admin/v1/orgs/${orgId}/projects/${projectId}`;
-const captureBase = `${projectBase}/workloads/${workloadId}/captures`;
+const workloadBase = `/admin/v1/orgs/${orgId}/workloads/${workloadId}`;
+const captureBase = `${workloadBase}/captures`;
 const from = "2026-06-07T12:00:00.000Z";
 const to = "2026-06-07T12:01:00.000Z";
 const cutoff = "2026-06-09T00:00:00.000Z";
-const scopeArgs = ["--org", orgId, "--project-id", projectId];
+const scopeArgs = ["--org", orgId];
 const windowArgs = ["--workload", workloadId, "--from", from, "--to", to];
 
 // Keep both credentials and project discovery independent of the caller's shell.
@@ -84,6 +84,9 @@ async function withFixture(fn) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(value));
     };
+    if (req.method === "GET" && url.pathname === workloadBase) {
+      return send(200, { id: workloadId, project_id: projectId, name: "synthetic-search" });
+    }
     if (req.method === "POST" && url.pathname === `${captureBase}/export`) {
       const indexedCaptures = state.captures.filter((capture) =>
         Date.parse(capture.captured_at) >= Date.parse(body.from) &&
@@ -117,7 +120,7 @@ async function withFixture(fn) {
     }
     if (
       req.method === "GET" &&
-      [captureBase, `${projectBase}/captures`].includes(url.pathname)
+      url.pathname === captureBase
     ) return send(200, { captures: state.legacyCaptures, truncated: true, cursor: "legacy_next" });
     return send(404, { message: "Unexpected synthetic fixture request." });
   });
@@ -140,6 +143,9 @@ async function withFixture(fn) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+// Every workload command first resolves the workload by id or name.
+const apiRequests = (requests) => requests.filter((entry) => entry.path !== workloadBase);
 
 describe("captures list timestamp search", () => {
   it("paginates metadata and returns every exact-window match without fetching payloads", async () => {
@@ -164,13 +170,15 @@ describe("captures list timestamp search", () => {
       assert.equal(Date.parse(output.index_window.to) - Date.parse(output.index_window.from), 86_400_000);
       assert.ok(Date.parse(output.index_window.from) <= Date.parse(from));
       assert.ok(Date.parse(output.index_window.to) >= Date.parse(to));
-      assert.deepEqual(fixture.requests.map(({ method, path }) => ({ method, path })),
+      assert.equal(fixture.requests[0].path, workloadBase, "the workload is resolved through the organization route");
+      const exports = apiRequests(fixture.requests);
+      assert.deepEqual(exports.map(({ method, path }) => ({ method, path })),
         Array.from({ length: 3 }, () => ({ method: "POST", path: `${captureBase}/export` })));
-      assert.deepEqual(fixture.requests[0].body, output.index_window);
-      assert.deepEqual(fixture.requests[1].body, {
+      assert.deepEqual(exports[0].body, output.index_window);
+      assert.deepEqual(exports[1].body, {
         ...output.index_window, cursor: "page_12", ingestion_cutoff: cutoff,
       });
-      assert.deepEqual(fixture.requests[2].body, {
+      assert.deepEqual(exports[2].body, {
         ...output.index_window, cursor: "page_24", ingestion_cutoff: cutoff,
       });
       assert.doesNotMatch(`${result.stdout}${result.stderr}`,
@@ -191,8 +199,8 @@ describe("captures list timestamp search", () => {
       const output = JSON.parse(json.stdout);
       assert.deepEqual(output.window, { from, to });
       assert.equal(output.captures.length, 1);
-      assert.match(fixture.requests[0].body.from, /Z$/);
-      assert.match(fixture.requests[0].body.to, /Z$/);
+      assert.match(apiRequests(fixture.requests)[0].body.from, /Z$/);
+      assert.match(apiRequests(fixture.requests)[0].body.to, /Z$/);
 
       const human = await run(["captures", "list", ...scopeArgs, ...offsetArgs], fixture);
       assert.equal(human.status, 0, human.stderr || human.stdout);
@@ -202,7 +210,7 @@ describe("captures list timestamp search", () => {
       assert.match(human.stdout, /captures get/);
       assert.doesNotMatch(`${human.stdout}${human.stderr}`,
         /synthetic-storage-key|synthetic-payload|synthetic-signed-value|\babsent\b/);
-      assert.ok(fixture.requests.every((entry) => entry.method === "POST" && entry.path === `${captureBase}/export`));
+      assert.ok(apiRequests(fixture.requests).every((entry) => entry.method === "POST" && entry.path === `${captureBase}/export`));
     });
   });
 
@@ -220,31 +228,30 @@ describe("captures list timestamp search", () => {
     });
   });
 
-  it("preserves legacy project/workload listing limits and caller-managed cursors", async () => {
+  it("lists one workload's captures with caller-managed cursors and requires a workload", async () => {
     await withFixture(async (fixture) => {
-      const defaultList = await run(["--json", "captures", "list", ...scopeArgs], fixture);
-      assert.equal(defaultList.status, 0, defaultList.stderr || defaultList.stdout);
-      const defaultOutput = JSON.parse(defaultList.stdout);
-      assert.equal(defaultOutput.workload_id, null);
-      assert.equal(defaultOutput.truncated, true);
-      assert.equal(defaultOutput.cursor, "legacy_next");
-      assert.equal(defaultOutput.captures[0].request_id, "req_legacy");
-      assert.equal(defaultOutput.captures[0].customer_request_body, "present");
-      assert.doesNotMatch(defaultList.stdout, /SYNTHETIC_BODY_MUST_NOT_LEAK/);
-      assert.deepEqual(fixture.requests, [{
-        method: "GET", path: `${projectBase}/captures`, search: "?limit=25", body: null,
-      }]);
+      const withoutWorkload = await run(["--json", "captures", "list", ...scopeArgs], fixture);
+      assert.notEqual(withoutWorkload.status, 0);
+      assert.match(withoutWorkload.stderr, /--workload <name-or-id>/);
+      assert.equal(fixture.requests.length, 0, "a list without a workload must not contact the API");
 
       const nextList = await run([
         "--json", "captures", "list", ...scopeArgs,
         "--workload", workloadId, "--limit", "7", "--cursor", "legacy previous/+",
       ], fixture);
       assert.equal(nextList.status, 0, nextList.stderr || nextList.stdout);
-      assert.equal(fixture.requests.length, 2, "legacy mode must not auto-paginate");
-      const nextRequest = fixture.requests[1];
-      assert.equal(nextRequest.method, "GET");
-      assert.equal(nextRequest.path, captureBase);
-      assert.deepEqual(Object.fromEntries(new URLSearchParams(nextRequest.search)), {
+      const output = JSON.parse(nextList.stdout);
+      assert.equal(output.workload_id, workloadId);
+      assert.equal(output.project_id, projectId);
+      assert.equal(output.truncated, true);
+      assert.equal(output.cursor, "legacy_next");
+      assert.equal(output.captures[0].customer_request_body, "present");
+      assert.doesNotMatch(nextList.stdout, /SYNTHETIC_BODY_MUST_NOT_LEAK/);
+      const listRequests = apiRequests(fixture.requests);
+      assert.equal(listRequests.length, 1, "listing must not auto-paginate");
+      assert.equal(listRequests[0].method, "GET");
+      assert.equal(listRequests[0].path, captureBase);
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(listRequests[0].search)), {
         limit: "7", cursor: "legacy previous/+",
       });
     });

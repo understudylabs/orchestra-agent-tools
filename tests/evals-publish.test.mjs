@@ -393,7 +393,7 @@ test("evals publish sends raw multipart bytes and fails closed on a mismatched r
     const release = await publishEvalRelease(project, { expectedReleaseId });
     assert.equal(EvalReleaseSchema.safeParse(release).success, true);
     assert.equal(received.method, "POST");
-    assert.equal(received.url, "/admin/v1/orgs/org_synthetic/projects/proj_synthetic/workloads/workload_synthetic/eval-releases");
+    assert.equal(received.url, "/admin/v1/orgs/org_synthetic/workloads/workload_synthetic/eval-releases");
     assert.equal(received.authorization, "Bearer sk_synthetic");
     assert.match(received.contentType, /^multipart\/form-data; boundary=/);
     assert.equal(received.contentLength, String(received.body.byteLength));
