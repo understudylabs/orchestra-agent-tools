@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseCodingWorkload, createCodingWorkload } from '../dist/onboarding/coding-workload.js';
+import { chooseCodingWorkload, createCodingWorkload, headerProjectFor } from '../dist/onboarding/coding-workload.js';
 import { UnderstudyApiError } from '../dist/internal/http.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -68,4 +68,20 @@ test('creating claude-code posts to the organization, not a per-user project', a
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     rmSync(root, { recursive: true, force: true });
   }
+});
+test('setup keeps the project header only when the name alone reaches another workload', async () => {
+  const chosen = { id: 'usp_team_shared', name: 'shared', project_id: 'proj_b' };
+  const slugs = [];
+  const deps = (reached) => ({ lookup: async () => { if (reached instanceof Error) throw reached; return reached; }, slug: async id => { slugs.push(id); return 'team-b'; } });
+  // The name reaches the chosen workload: save only the name.
+  assert.equal(await headerProjectFor(auth, chosen, deps(chosen)), undefined);
+  // An alias in the default project shadows the name: keep the chosen workload's project.
+  assert.equal(await headerProjectFor(auth, chosen, deps({ id: 'usp_default_shared', name: 'shared-renamed', project_id: 'proj_default' })), 'team-b');
+  // The name is ambiguous across projects: keep the project too.
+  const ambiguous = new UnderstudyApiError({ status: 404, errorType: 'invalid_request_error', message: 'Workload not found.', requestId: 'synthetic' });
+  assert.equal(await headerProjectFor(auth, chosen, deps(ambiguous)), 'team-b');
+  assert.deepEqual(slugs, ['proj_b', 'proj_b']);
+  // Other failures are not mistaken for a shadowed name.
+  const outage = new UnderstudyApiError({ status: 503, errorType: 'server_error', message: 'Unavailable.', requestId: 'synthetic' });
+  await assert.rejects(headerProjectFor(auth, chosen, deps(outage)), error => error.status === 503);
 });

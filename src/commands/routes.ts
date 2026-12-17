@@ -4,7 +4,7 @@ import kleur from "kleur";
 
 import { isJsonMode, runAction } from "../internal/output.js";
 import { trackControlPlaneAction } from "../internal/telemetry.js";
-import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
+import { resolveWorkloadScope, type OrgScopeOptions } from "../internal/projects.js";
 import {
   parseTrafficPct,
   readRouteSnapshot,
@@ -76,13 +76,12 @@ export function registerRoutesCommand(program: Command): void {
 function addProjectOptions(command: Command): Command {
   return command
     .option("--org <id>", "Org id to use (default: local config or only org in credentials).")
-    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
-    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
+    .option("--project-id <id>", "Optional: look workloads up inside this project id (older setups and shared names).")
+    .option("--project <slug>", "Optional: look workloads up inside this project (older setups and shared names).");
 }
 
 async function runShow(cmd: Command, workloadValue: string, opts: RouteOpts): Promise<void> {
-  const auth = resolveOrgScope(opts);
-  const workload = await resolveWorkload(auth, workloadValue);
+  const workload = await resolveWorkload(resolveWorkloadScope(opts), workloadValue);
   const payload = routePayload(workload.project_id, workload);
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -92,8 +91,9 @@ async function runShow(cmd: Command, workloadValue: string, opts: RouteOpts): Pr
 }
 
 async function runSet(cmd: Command, workloadValue: string, opts: SetOpts): Promise<void> {
-  const auth = resolveOrgScope(opts);
-  const workload = await resolveWorkload(auth, workloadValue);
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
+  const workload = await resolveWorkload(scope, workloadValue, { forChange: true });
   const trafficPct = parseTrafficPct(opts.trafficPct, 10);
   const snapshotPath = writeRouteSnapshot(auth, workload);
   const result = await setWorkloadRoute(auth, workload, { model_id: opts.modelId, route_traffic_pct: trafficPct });
@@ -109,8 +109,9 @@ async function runSet(cmd: Command, workloadValue: string, opts: SetOpts): Promi
 }
 
 async function runClear(cmd: Command, workloadValue: string, opts: RouteOpts): Promise<void> {
-  const auth = resolveOrgScope(opts);
-  const workload = await resolveWorkload(auth, workloadValue);
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
+  const workload = await resolveWorkload(scope, workloadValue, { forChange: true });
   const snapshotPath = writeRouteSnapshot(auth, workload);
   await setWorkloadRoute(auth, workload, { model_id: null });
   trackControlPlaneAction({ resource: "workload_routes", action: "cleared", orgId: auth.orgId, resultCount: 0 });
@@ -124,8 +125,9 @@ async function runClear(cmd: Command, workloadValue: string, opts: RouteOpts): P
 }
 
 async function runRollback(cmd: Command, workloadValue: string, opts: RouteOpts): Promise<void> {
-  const auth = resolveOrgScope(opts);
-  const workload = await resolveWorkload(auth, workloadValue);
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
+  const workload = await resolveWorkload(scope, workloadValue, { forChange: true });
   const snapshot = readRouteSnapshot(workload.project_id, workload.id);
   const previous = snapshot?.previous ?? { route_model_id: null, route_traffic_pct: null };
   const body = previous.route_model_id
@@ -159,9 +161,13 @@ async function runPromote(cmd: Command, opts: PromoteOpts): Promise<void> {
   if (decision === "evaluate-first" || decision === "local-only") {
     throw new Error("Route packet is evaluate-first, not hosted-promotion-ready. Run local evaluation or pass explicit route inputs after review.");
   }
-  // A packet's project fields are no longer needed: workloads resolve across
-  // the organization.
-  const auth = resolveOrgScope(opts);
+  // A packet's project still scopes the lookup when no flag overrides it.
+  const scope = resolveWorkloadScope({
+    org: opts.org,
+    projectId: opts.projectId ?? (opts.project ? undefined : stringValue(packet.project_id)),
+    project: opts.project ?? (opts.projectId ? undefined : stringValue(packet.project_slug)),
+  });
+  const { auth } = scope;
   const workloadValue = opts.workload ?? stringValue(packet.workload_id) ?? stringValue(packet.workload_name);
   const modelId = opts.modelId ?? stringValue(packet.model_id) ?? stringValue(packet.route_model_id);
   if (!workloadValue || !modelId) {
@@ -170,7 +176,7 @@ async function runPromote(cmd: Command, opts: PromoteOpts): Promise<void> {
   if (!opts.yes) {
     throw new Error("Promoting a route mutates hosted traffic. Re-run with --yes after reviewing the packet.");
   }
-  const workload = await resolveWorkload(auth, workloadValue);
+  const workload = await resolveWorkload(scope, workloadValue, { forChange: true });
   const trafficPct = parseTrafficPct(opts.trafficPct ?? numberValue(packet.route_traffic_pct), 10);
   const snapshotPath = writeRouteSnapshot(auth, workload);
   const result = await setWorkloadRoute(auth, workload, { model_id: modelId, route_traffic_pct: trafficPct });

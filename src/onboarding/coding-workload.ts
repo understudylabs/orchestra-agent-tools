@@ -1,19 +1,48 @@
 import { confirm, select } from "@inquirer/prompts";
 import { request, UnderstudyApiError, type ResolvedAuth } from "../internal/http.js";
+import { projectSlugForId } from "../internal/projects.js";
 import { orgWorkloadsPath, WorkloadSchema, type Workload } from "../internal/workloads.js";
 
 const CLAUDE_WORKLOAD = "claude-code";
 
-/** Create the Claude Code workload in the organization's default project. */
-export async function createCodingWorkload(auth: Pick<ResolvedAuth, "orgId">, capture: boolean): Promise<Workload> {
+/**
+ * The project to save with a coding setup, if any. A setup saves only the
+ * workload name when that name alone reaches the chosen workload. When the
+ * name reaches another workload (a name shared across projects, or an old
+ * alias), the setup keeps the chosen workload's project and sends it as a
+ * header, so requests land where the person chose.
+ */
+export async function headerProjectFor(auth: ResolvedAuth, workload: Workload, deps = {
+  lookup: async (name: string) => (await request({ orgId: auth.orgId, url: orgWorkloadsPath(auth.orgId, name) }, WorkloadSchema)).data,
+  slug: (projectId: string) => projectSlugForId(auth, projectId),
+}): Promise<string | undefined> {
+  let reached: Workload | null = null;
+  try {
+    reached = await deps.lookup(workload.name);
+  } catch (error) {
+    if (!(error instanceof UnderstudyApiError) || error.status !== 404) throw error;
+  }
+  if (reached?.id === workload.id) return undefined;
+  if (!workload.project_id) throw new Error(`Cannot confirm which project ${workload.name} belongs to. Choose another workload or pass --project.`);
+  return deps.slug(workload.project_id);
+}
+
+export type CodingScope = Pick<ResolvedAuth, "orgId"> & { projectId?: string };
+
+/** Create the Claude Code workload in the chosen project, or the organization's default project. */
+export async function createCodingWorkload(auth: CodingScope, capture: boolean): Promise<Workload> {
   return (await request({
     orgId: auth.orgId,
-    url: orgWorkloadsPath(auth.orgId),
+    // With a chosen project the workload is created there; otherwise in the
+    // organization's default project.
+    url: auth.projectId
+      ? `/admin/v1/orgs/${encodeURIComponent(auth.orgId)}/projects/${encodeURIComponent(auth.projectId)}/workloads`
+      : orgWorkloadsPath(auth.orgId),
     method: "POST", body: { name: CLAUDE_WORKLOAD, capture_enabled: capture },
   }, WorkloadSchema)).data;
 }
 
-export async function chooseCodingWorkload(auth: Pick<ResolvedAuth, "orgId">, workloads: Workload[], supplied?: string, deps = {
+export async function chooseCodingWorkload(auth: CodingScope, workloads: Workload[], supplied?: string, deps = {
   interactive: Boolean(process.stdin.isTTY),
   select: (choices: { name: string; value: string }[]) => select({ message: "Workload for Claude Code", choices }),
   confirm: () => confirm({ message: "Create claude-code in this organization for Claude sessions and their cost/capture reports?", default: false }),

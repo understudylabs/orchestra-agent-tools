@@ -41,8 +41,8 @@ export function registerGatewayCommand(program: Command): void {
     .description("Run one explicit tiny gateway completion probe.")
     .requiredOption("--provider <anthropic|openai>", "Provider-compatible API shape to probe.")
     .option("--model <id>", "Requested model id.")
-    .option("--workload <name>", "Workload name header. Workload names resolve across your organization.")
-    .option("--project <slug>", "Deprecated: project slug header, sent only when --workload is not given.")
+    .option("--workload <name>", "Workload name header. Without --project, names resolve across your organization.")
+    .option("--project <slug>", "Project slug header; sent whenever given, for older setups and names shared across projects.")
     .option("--byok-env <ENV_NAME>", "Read upstream provider key from this environment variable.")
     .option(
       "--no-stream",
@@ -98,9 +98,8 @@ async function runProbe(cmd: Command, opts: ProbeOpts): Promise<void> {
   } else {
     headers.authorization = `Bearer ${auth.token}`;
   }
-  // Workload names resolve across the whole organization, so a project header
-  // is only sent for older project-only probes.
-  const project = opts.workload ? undefined : opts.project;
+  // Send exactly the scope the caller asked for and report it back.
+  const project = opts.project;
   if (project) headers["x-understudy-project"] = project;
   if (opts.workload) headers["x-understudy-workload"] = opts.workload;
   const tags = parseTags(opts.tag ?? []);

@@ -372,6 +372,9 @@ async function callGateway(
       authorization: `Bearer ${auth.token}`,
       "content-type": "application/json",
       accept: "application/json",
+      // The confirmed route names a project; send it so the evidence reaches
+      // exactly that route.
+      "x-understudy-project": route.project,
       "x-understudy-workload": route.workload,
     },
     body: JSON.stringify({

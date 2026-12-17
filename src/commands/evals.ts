@@ -16,7 +16,7 @@ import {
 import { CatalogResponseSchema } from "../evals/contracts.js";
 import { request } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
+import { resolveWorkloadScope, type OrgScopeOptions } from "../internal/projects.js";
 import { orgWorkloadsPath, resolveWorkload } from "../internal/workloads.js";
 import {
   DEFAULT_WORKLOAD_TRACE_CONCURRENCY,
@@ -190,13 +190,14 @@ function addWorkloadOptions(command: Command): Command {
   return command
     .requiredOption("--workload <name-or-id>", "Workload name or id.")
     .option("--org <id>", "Org id (default: local config or only credential org).")
-    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
-    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
+    .option("--project-id <id>", "Optional: look the workload up inside this project id (older setups and shared names).")
+    .option("--project <slug>", "Optional: look the workload up inside this project (older setups and shared names).");
 }
 
 async function resolveContext(opts: WorkloadOpts) {
-  const auth = resolveOrgScope(opts);
-  const workload = await resolveWorkload(auth, opts.workload);
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
+  const workload = await resolveWorkload(scope, opts.workload);
   const base = orgWorkloadsPath(auth.orgId, workload.id);
   return { auth, workload, base };
 }

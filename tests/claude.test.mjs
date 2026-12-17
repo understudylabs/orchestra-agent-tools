@@ -20,10 +20,9 @@ test('child authentication and attribution replace inherited Anthropic configura
   assert.equal(env.ANTHROPIC_API_KEY, 'synthetic-key');
   assert.equal(env.PATH, '/bin');
   assert.match(env.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-session-id: session/);
-  assert.doesNotMatch(env.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-project/);
   assert.match(env.ANTHROPIC_CUSTOM_HEADERS, /"repository":"example\/demo"/);
   assert.ok(!env.ANTHROPIC_CUSTOM_HEADERS.includes('old'));
-  // Sessions saved before workloads belonged to the organization keep their project header.
+  // A session started with a project keeps sending it.
   assert.match(env.ANTHROPIC_CUSTOM_HEADERS, /x-understudy-project: example/);
   const { project: _, ...orgSession } = session;
   const orgEnv = claudeEnvironment({}, orgSession, 'synthetic-key');

@@ -64,8 +64,7 @@ Identify the source shape first:
   build a local eval project from it:
 
   ```sh
-  orchestra evals build --project <slug> --workload <name> \
-    --name <name> --yes
+  orchestra evals build --workload <name> --name <name> --yes
   ```
 
   The command asks before it downloads anything that may contain prompts or
@@ -74,13 +73,14 @@ Identify the source shape first:
   candidates for a window:
 
   ```sh
-  orchestra evals catalog --project <slug> --workload <name> \
+  orchestra evals catalog --workload <name> \
     --from <iso> --to <iso> --limit 50 --seed <seed> \
     --out .understudy/evals/catalog.json --json
   ```
 
-  The catalog contains metadata and content hashes, never prompt/response
-  bodies. Do not bypass these commands with a project-wide R2 dump.
+  Add `--project <slug>` only when the workload name is shared across
+  projects. The catalog contains metadata and content hashes, never
+  prompt/response bodies. Do not bypass these commands with a project-wide R2 dump.
   Captures may carry either `workload_id` or the older `placement_id` — read
   both.
 

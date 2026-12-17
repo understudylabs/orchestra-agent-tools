@@ -13,7 +13,7 @@ import { configureClaudeShell, removeClaudeShell, validateClaudeShell } from "./
 export const BLOCKED_GATEWAY = "http://127.0.0.1:1";
 const Header = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
 export const ClaudeNativeConfigSchema = z.object({
-  // `project` is only present in setups saved before workloads belonged to the organization.
+  // `project` is present for older setups and when the workload name alone could reach another workload; it is then sent as a header.
   version: z.literal(1), org: Header, project: Header.optional(), workload: Header,
   environment: z.enum(["test", "production"]), gateway_url: z.string().url(), model: Header.optional(), harness_version: z.string().optional(),
 });

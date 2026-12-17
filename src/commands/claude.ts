@@ -6,7 +6,7 @@ import { Command } from "commander";
 import { z } from "zod";
 
 import { globalConfigDir, samePath } from "../config/paths.js";
-import { noteIgnoredProject, resolveOrganizationAuth } from "../internal/projects.js";
+import { resolveOrganizationAuth } from "../internal/projects.js";
 import { runAction } from "../internal/output.js";
 
 const HeaderValue = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
@@ -20,7 +20,7 @@ export const ClaudeSessionSchema = z.object({
   branch: HeaderValue.nullable(),
   base_commit: z.string().regex(/^[a-f0-9]{40,64}$/).nullable(),
   org: HeaderValue,
-  // Only sessions created before workloads belonged to the organization carry a project.
+  // Present when the session was started with a project (older setups or a name shared across projects); it is then sent as a header.
   project: HeaderValue.optional(),
   workload: HeaderValue,
   environment: z.enum(["test", "production"]),
@@ -83,7 +83,7 @@ export function registerClaudeCommand(program: Command): void {
   program.command("claude")
     .description("Run Claude Code through Orchestra with persistent Git attribution.")
     .option("--org <id>", "Organization credential")
-    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Optional: project slug, sent with each request and used to find the workload when a name is shared across projects.")
     .option("--workload <name>", "Gateway workload (required for a new session)")
     .option("--environment <environment>", "test or production (required for a new session)")
     .option("--resume <session-id>", "Resume an Orchestra-managed Claude session")
@@ -106,13 +106,12 @@ async function launchClaude(args: string[], opts: Options): Promise<void> {
     if (!samePath(session.root, root) || session.repository !== repository || session.branch !== branch) {
       throw new Error("Resume from the original repository worktree and branch to preserve attribution.");
     }
-    for (const field of ["org", "workload", "environment"] as const) {
+    for (const field of ["org", "project", "workload", "environment"] as const) {
       if (opts[field] !== undefined && opts[field] !== session[field]) throw new Error(`Cannot change ${field} on resume.`);
     }
   } else {
-    noteIgnoredProject({ project: opts.project });
     const auth = resolveOrganizationAuth(opts.org);
-    session = ClaudeSessionSchema.parse({ version: 1, session_id: randomUUID(), traceparent: `00-${randomUUID().replaceAll("-", "")}-${randomBytes(8).toString("hex")}-01`, created_at: new Date().toISOString(), root, repository, branch, base_commit: git("rev-parse", "HEAD"), org: auth.orgId, workload: opts.workload, environment: opts.environment, gateway_url: auth.gatewayUrl });
+    session = ClaudeSessionSchema.parse({ version: 1, session_id: randomUUID(), traceparent: `00-${randomUUID().replaceAll("-", "")}-${randomBytes(8).toString("hex")}-01`, created_at: new Date().toISOString(), root, repository, branch, base_commit: git("rev-parse", "HEAD"), org: auth.orgId, ...(opts.project ? { project: opts.project } : {}), workload: opts.workload, environment: opts.environment, gateway_url: auth.gatewayUrl });
   }
   const auth = resolveOrganizationAuth(session.org);
   if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since this session was created.");

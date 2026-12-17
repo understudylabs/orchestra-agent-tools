@@ -49,7 +49,8 @@ command reads the existing customer trace API, including failed requests and
 background calls carrying that trace ID, and joins customer billing records. It
 walks a frozen ingestion snapshot and checks every request against the session
 trace, organization, workload and environment. The workload is looked up
-by name across the organization, so no project is needed. Re-run after
+by name across the organization, or inside the session's project when the
+session was started with `--project`. Re-run after
 ingestion/pricing catches up. No platform changes are required. Resuming a
 session preserves its trace ID, so resumed invocations are accounted together.
 

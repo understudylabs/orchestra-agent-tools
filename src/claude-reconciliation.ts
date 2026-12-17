@@ -93,7 +93,9 @@ export async function reconcileClaudeSession(session: Session, transcripts: stri
   const evidence = format === "native" ? readNativeClaudeEvidence(transcripts, session.session_id) : readClaudeEvidence(transcripts, session.session_id);
   const auth = resolveOrganizationAuth(session.org);
   if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since session launch.");
-  const workload = await resolveWorkload(auth, session.workload);
+  // Sessions saved with a project keep resolving inside it, so a name shared
+  // across projects still reaches the workload the session's traffic used.
+  const workload = await resolveWorkload({ auth, project: session.project ? { slug: session.project } : null }, session.workload);
   const costs = [];
   const seen = new Set<string>();
   const usage = emptyUsage();

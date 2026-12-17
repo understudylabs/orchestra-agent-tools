@@ -77,7 +77,9 @@ export async function accountClaudeSession(session: Session, captureDirectory?: 
   const traceId = session.traceparent.split("-")[1]!;
   const auth = resolveOrganizationAuth(session.org);
   if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since session launch.");
-  const workload = await resolveWorkload(auth, session.workload);
+  // Sessions saved with a project keep resolving inside it, so a name shared
+  // across projects still reaches the workload the session's traffic used.
+  const workload = await resolveWorkload({ auth, project: session.project ? { slug: session.project } : null }, session.workload);
   const inventory = await collectSessionRequests({ org: session.org, projectId: workload.project_id, workloadId: workload.id, traceId, environment: session.environment }, async cursor => {
     const params = new URLSearchParams({ request_environment: session.environment, limit: "100", include_rejection_details: "true" });
     if (cursor) params.set("cursor", cursor);

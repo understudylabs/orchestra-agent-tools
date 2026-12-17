@@ -498,7 +498,9 @@ function saveApiKeyResult(
   }
   writeCredentials(next);
 
-  if (orgId) {
+  // Only a sign-in that names a project pins the repository; other sign-ins
+  // leave any existing repository config alone.
+  if (orgId && result.default_project) {
     const target = `${PROJECT_CONFIG_DIR}/config.json`;
     if (isGlobalProjectConfigPath(target)) {
       // Running from `$HOME`: `.understudy/` there is the global config

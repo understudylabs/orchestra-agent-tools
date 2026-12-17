@@ -19,7 +19,7 @@ import { resolveCaptureSearchWindow, searchWorkloadCaptures } from "../capture-s
 import { findProjectRoot } from "../config/paths.js";
 import { request, UnderstudyApiError } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { resolveOrgScope, type OrgScopeOptions } from "../internal/projects.js";
+import { resolveProjectRef, resolveWorkloadScope, type OrgScopeOptions } from "../internal/projects.js";
 import { orgWorkloadsPath, resolveWorkload } from "../internal/workloads.js";
 
 const DEFAULT_EXPORT_CONCURRENCY = 4;
@@ -77,6 +77,8 @@ export interface CaptureBatchExportInput {
   resume: boolean;
   orgId: string;
   workloadId?: string;
+  /** Project to read captures from when no workload is known (older setups). */
+  projectId?: string;
   /** Workload per request, when the caller already knows it (for example from a trace). */
   workloadIdByRequest?: ReadonlyMap<string, string>;
   onProgress?: (completed: number, total: number) => void;
@@ -154,10 +156,10 @@ export function registerCapturesCommand(program: Command): void {
 
 function addCaptureOptions(command: Command): Command {
   return command
-    .option("--workload <name-or-id>", "Workload name or id (required for list).")
+    .option("--workload <name-or-id>", "Workload name or id.")
     .option("--org <id>", "Org id to use (default: local config or only org in credentials).")
-    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
-    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.");
+    .option("--project-id <id>", "Optional: look workloads and captures up inside this project id (older setups and shared names).")
+    .option("--project <slug>", "Optional: look workloads and captures up inside this project (older setups and shared names).");
 }
 
 async function runList(cmd: Command, opts: ListOpts): Promise<void> {
@@ -166,13 +168,15 @@ async function runList(cmd: Command, opts: ListOpts): Promise<void> {
     return;
   }
   const limit = parseLimit(opts.limit);
-  if (!opts.workload) {
+  const { auth, workload, projectId } = await resolveCaptureContext(opts);
+  if (!workload && !projectId) {
     throw new Error("Captures are listed per workload. Pass --workload <name-or-id>; run `orchestra workloads list` to see them.");
   }
-  const { auth, workload } = await resolveCaptureContext(opts);
   const params = new URLSearchParams({ limit: String(limit) });
   if (opts.cursor) params.set("cursor", opts.cursor);
-  const base = `${orgWorkloadsPath(auth.orgId, workload!.id)}/captures`;
+  const base = workload
+    ? `${orgWorkloadsPath(auth.orgId, workload.id)}/captures`
+    : `/admin/v1/orgs/${encodeURIComponent(auth.orgId)}/projects/${encodeURIComponent(projectId!)}/captures`;
   const res = await request(
     { url: `${base}?${params.toString()}`, orgId: auth.orgId },
     ListCapturesResponseSchema,
@@ -180,8 +184,8 @@ async function runList(cmd: Command, opts: ListOpts): Promise<void> {
   const summaries = res.data.captures.map(summarizeCapture);
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify({
-      project_id: workload!.project_id,
-      workload_id: workload!.id,
+      project_id: workload?.project_id ?? projectId,
+      workload_id: workload?.id ?? null,
       captures: summaries,
       truncated: Boolean(res.data.truncated),
       cursor: res.data.cursor ?? null,
@@ -232,8 +236,8 @@ async function runTimeSearch(cmd: Command, opts: ListOpts): Promise<void> {
 }
 
 async function runGet(cmd: Command, requestId: string, opts: CaptureOpts): Promise<void> {
-  const { auth, workload } = await resolveCaptureContext(opts);
-  const capture = await fetchCapture(auth.orgId, requestId, workload?.id);
+  const { auth, workload, projectId } = await resolveCaptureContext(opts);
+  const capture = await fetchCapture(auth.orgId, requestId, { workloadId: workload?.id, projectId });
   const summary = summarizeCapture(capture);
   if (isJsonMode(cmd)) {
     process.stdout.write(`${JSON.stringify({ project_id: summary.project_id ?? workload?.project_id ?? null, workload_id: workload?.id ?? summary.workload_id, capture: summary })}\n`);
@@ -274,8 +278,8 @@ async function runSingleExport(
   requestId: string,
   opts: ExportOpts,
 ): Promise<void> {
-  const { auth, workload } = await resolveCaptureContext(opts);
-  const capture = await fetchCapture(auth.orgId, requestId, workload?.id);
+  const { auth, workload, projectId } = await resolveCaptureContext(opts);
+  const capture = await fetchCapture(auth.orgId, requestId, { workloadId: workload?.id, projectId });
   const outputPath = resolveOutputPath(opts.out, requestId);
   const value = opts.includePayload ? capture : summarizeCapture(capture);
   writePrivateText(outputPath, `${JSON.stringify(value, null, 2)}\n`);
@@ -316,7 +320,7 @@ async function runBatchExport(
     MAX_EXPORT_RETRIES,
     DEFAULT_EXPORT_RETRIES,
   );
-  const { auth, workload } = await resolveCaptureContext(opts);
+  const { auth, workload, projectId } = await resolveCaptureContext(opts);
   const payload = await exportCapturesByRequestIds({
     requestIds,
     inputCount,
@@ -327,6 +331,7 @@ async function runBatchExport(
     resume: opts.resume !== false,
     orgId: auth.orgId,
     workloadId: workload?.id,
+    projectId,
     onProgress: isJsonMode(cmd)
       ? undefined
       : (completed, total) => {
@@ -386,7 +391,7 @@ export async function exportCapturesByRequestIds(
           const capture = await fetchCaptureWithRetry(
             input.orgId,
             requestId,
-            input.workloadIdByRequest?.get(requestId) ?? input.workloadId,
+            { workloadId: input.workloadIdByRequest?.get(requestId) ?? input.workloadId, projectId: input.projectId },
             input.retries,
           );
           if (fatalError) return;
@@ -442,9 +447,11 @@ export async function exportCapturesByRequestIds(
 }
 
 async function resolveCaptureContext(opts: CaptureOpts) {
-  const auth = resolveOrgScope(opts);
-  const workload = opts.workload ? await resolveWorkload(auth, opts.workload) : null;
-  return { auth, workload };
+  const scope = resolveWorkloadScope(opts);
+  const workload = opts.workload ? await resolveWorkload(scope, opts.workload) : null;
+  const projectId = workload?.project_id
+    ?? (scope.project ? (await resolveProjectRef(scope.auth, scope.project)).id : undefined);
+  return { auth: scope.auth, workload, projectId };
 }
 
 const RequestLogDetailSchema = z.object({
@@ -475,9 +482,17 @@ async function requestWorkloadId(orgId: string, requestId: string): Promise<stri
   }
 }
 
-async function fetchCapture(orgId: string, requestId: string, workloadId?: string): Promise<unknown> {
-  const workload = workloadId ?? await requestWorkloadId(orgId, requestId);
-  const url = `${orgWorkloadsPath(orgId, workload)}/captures/${encodeURIComponent(requestId)}`;
+interface CaptureLocation {
+  workloadId?: string;
+  projectId?: string;
+}
+
+async function fetchCapture(orgId: string, requestId: string, location: CaptureLocation = {}): Promise<unknown> {
+  // A named project keeps reading through its project route, so a request id
+  // is never read from another project.
+  const url = !location.workloadId && location.projectId
+    ? `/admin/v1/orgs/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(location.projectId)}/captures/${encodeURIComponent(requestId)}`
+    : `${orgWorkloadsPath(orgId, location.workloadId ?? await requestWorkloadId(orgId, requestId))}/captures/${encodeURIComponent(requestId)}`;
   const res = await request({ url, orgId }, CaptureEnvelopeSchema);
   return res.data.capture ?? res.data;
 }
@@ -485,12 +500,12 @@ async function fetchCapture(orgId: string, requestId: string, workloadId?: strin
 async function fetchCaptureWithRetry(
   orgId: string,
   requestId: string,
-  workloadId: string | undefined,
+  location: CaptureLocation,
   retries: number,
 ): Promise<unknown> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await fetchCapture(orgId, requestId, workloadId);
+      return await fetchCapture(orgId, requestId, location);
     } catch (error) {
       if (attempt >= retries || !isRetryableCaptureError(error)) {
         throw error;

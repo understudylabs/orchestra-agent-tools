@@ -183,7 +183,8 @@ models by public id.
    [model compatibility](references/model-compatibility.md). Record those
    adaptations; do not change prompts or tool permissions to make an arm pass.
    Send `x-understudy-workload` on every request so the run does not
-   accidentally use the org default workload.
+   accidentally use the org default workload. Add `x-understudy-project` when
+   the workload name is shared across projects (see below).
 
 4. Record the legibility headers for every row: `x-understudy-mode`,
    `x-understudy-route`, and `x-understudy-effective-model`. Treat rows where the
@@ -234,8 +235,12 @@ comparing a workload's quality and cost across the split.
    route serves a request from the optional `x-understudy-workload` header
    (workload name), looked up across the whole organization. An absent header
    falls back to the org's default workload — whose route may rewrite the model.
-   The older `x-understudy-project` header is still accepted, so existing
-   configurations keep working, but new setups should not send it.
+   A name resolves in the org's default project first, including old names
+   kept as aliases after a rename, then to the one workload with that name.
+   When another project holds the same name, send `x-understudy-project`
+   (project slug) too, so requests reach that project's workload. Check with
+   `orchestra workloads show <name> --json`: if the `id` is not the workload you
+   meant, pass `--project <slug>` to the CLI and send the project header.
    A bench harness should always send the workload header and **never assume
    requested == served**: read the canonical legibility headers the gateway
    returns on every response — `x-understudy-mode` (managed/byo),

@@ -5,14 +5,14 @@ import { join, resolve } from "node:path";
 import { Command } from "commander";
 import { z } from "zod";
 import { globalConfigDir, samePath } from "../config/paths.js";
-import { noteIgnoredProject, resolveOrganizationAuth } from "../internal/projects.js";
+import { resolveOrganizationAuth } from "../internal/projects.js";
 import { repositoryFromRemote } from "./claude.js";
 import { runAction } from "../internal/output.js";
 
 const Header = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
 export const CodexSessionSchema = z.object({
   version: z.literal(1), session_id: z.string().uuid(), root: z.string(),
-  // Only sessions created before workloads belonged to the organization carry a project.
+  // Present when the session was started with a project (older setups or a name shared across projects); it is then sent as a header.
   org: Header, project: Header.optional(), workload: Header, environment: z.enum(["test", "production"]),
   repository: Header.optional(), branch: Header.optional(), base_commit: Header.optional(),
   model: Header, gateway_url: z.string().url(),
@@ -75,14 +75,13 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
     const current = attribution();
     if (session.repository !== current.repository || session.branch !== current.branch) throw new Error("Resume from the original repository and branch.");
     if (!samePath(root, session.root)) throw new Error("Resume from the original directory.");
-    for (const field of ["org", "workload", "environment", "model"] as const) {
+    for (const field of ["org", "project", "workload", "environment", "model"] as const) {
       if (opts[field] !== undefined && opts[field] !== session[field]) throw new Error(`Cannot change ${field} on resume.`);
     }
   } else {
-    noteIgnoredProject({ project: opts.project });
     const auth = resolveOrganizationAuth(opts.org);
     session = CodexSessionSchema.parse({ version: 1, session_id: randomUUID(), root, ...attribution(), org: auth.orgId,
-      workload: opts.workload, environment: opts.environment, model: opts.model, gateway_url: auth.gatewayUrl });
+      ...(opts.project ? { project: opts.project } : {}), workload: opts.workload, environment: opts.environment, model: opts.model, gateway_url: auth.gatewayUrl });
   }
   const auth = resolveOrganizationAuth(session.org);
   if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since this session was created.");
@@ -106,7 +105,7 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
 export function registerCodexCommand(program: Command) {
   program.command("codex").description("Run an isolated Codex session through Orchestra's native Responses gateway.")
     .option("--org <id>", "Organization credential")
-    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project <slug>", "Optional: project slug, sent with each request and used to find the workload when a name is shared across projects.")
     .option("--workload <name>", "Gateway workload (required for new sessions)")
     .option("--environment <environment>", "test or production (required for new sessions)")
     .option("--model <id>", "Native OpenAI model (required for new sessions)")

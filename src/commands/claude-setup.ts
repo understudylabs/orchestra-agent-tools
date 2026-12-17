@@ -10,9 +10,9 @@ import { z } from "zod";
 import { stripVTControlCharacters } from "node:util";
 import { globalConfigDir } from "../config/paths.js";
 import { readCredentials, type Credentials } from "../config/credentials.js";
-import { noteIgnoredProject } from "../internal/projects.js";
-import { chooseCodingWorkload } from "../onboarding/coding-workload.js";
-import { listWorkloads } from "../internal/workloads.js";
+import { resolveProjectRef } from "../internal/projects.js";
+import { chooseCodingWorkload, headerProjectFor } from "../onboarding/coding-workload.js";
+import { listProjectWorkloads, listWorkloads } from "../internal/workloads.js";
 import { request, resolveAuth, UnderstudyApiError } from "../internal/http.js";
 import { runAction } from "../internal/output.js";
 import { nativeClaudeHookStatus, repairNativeClaude, refreshNativeClaudeModels, claudeUpdateCommand, hasNativeClaudeSetup, checkClaudeVersion, enableNativeClaude, readNativeState, removeNativeClaude, storedNativeCredential } from "../claude-native.js";
@@ -203,10 +203,13 @@ export async function setupNativeClaude(opts: Options = {}) {
   credentials = readCredentials();
   if (!credentials) throw new Error("Saved sign-in is no longer available. Run orchestra claude-setup again.");
   const auth = resolveAuth(org);
-  noteIgnoredProject({ project: opts.project });
-  const selectedWorkload = await chooseCodingWorkload(auth, workloads, opts.workload);
+  // --project limits the choice to one project and keeps it as a header.
+  const chosenProject = opts.project ? await resolveProjectRef(auth, { slug: opts.project }) : null;
+  const choices = chosenProject ? await listProjectWorkloads(auth, chosenProject.id) : workloads;
+  const selectedWorkload = await chooseCodingWorkload({ orgId: auth.orgId, projectId: chosenProject?.id }, choices, opts.workload);
   if (!selectedWorkload) return;
   const workload = selectedWorkload.name;
+  const project = chosenProject?.slug ?? await headerProjectFor(auth, selectedWorkload);
   const environment = z.enum(["test", "production"]).parse(await choose("How will you use Claude Code?", opts.environment, [{ name: "Everyday coding (Production — recommended)", value: "production" }, { name: "Setup checks and experiments (Test)", value: "test" }]));
   const model = opts.model;
   if (model) {
@@ -214,12 +217,12 @@ export async function setupNativeClaude(opts: Options = {}) {
     if (!catalog.some(candidate => candidate.id === model && candidate.id.startsWith("claude-"))) throw new Error("The requested Claude model is not available in this organization.");
   }
   const capture = selectedWorkload.capture_enabled;
-  process.stdout.write(`\n${version}\nDefault: ${organizationLabel} / ${workload} (${environment})\nModel: ${model ?? "Use Claude’s current/default model; switch with /model"}\n\nThis user-level setup applies to future claude sessions across repositories. Model requests, responses, and repository/branch metadata will go through Orchestra.\nWorkload capture: ${capture === true ? "enabled" : capture === false ? "disabled" : "unknown"}. Retention follows workspace policy; this wizard does not verify retention.\nExisting settings are backed up privately. Remove with: orchestra claude-setup remove\n`);
+  process.stdout.write(`\n${version}\nDefault: ${organizationLabel} / ${project ? `${project} / ` : ""}${workload} (${environment})\nModel: ${model ?? "Use Claude’s current/default model; switch with /model"}\n\nThis user-level setup applies to future claude sessions across repositories. Model requests, responses, and repository/branch metadata will go through Orchestra.\nWorkload capture: ${capture === true ? "enabled" : capture === false ? "disabled" : "unknown"}. Retention follows workspace policy; this wizard does not verify retention.\nExisting settings are backed up privately. Remove with: orchestra claude-setup remove\n`);
   if (!opts.yes) {
     if (!process.stdin.isTTY) throw new Error("Use --yes to enable this persistent default after reviewing the routing and capture scope.");
     if (!await confirm({ message: "Use Orchestra for future Claude Code sessions?", default: true })) return;
   }
-  const result = enableNativeClaude({ version: 1, org, workload, environment, model, gateway_url: auth.gatewayUrl, harness_version: version }, fileURLToPath(new URL("../bin.js", import.meta.url)));
+  const result = enableNativeClaude({ version: 1, org, ...(project ? { project } : {}), workload, environment, model, gateway_url: auth.gatewayUrl, harness_version: version }, fileURLToPath(new URL("../bin.js", import.meta.url)));
   process.stdout.write(result.next + "\n");
   if (!opts.verify) {
     if (!process.stdin.isTTY || !await confirm({ message: "Verify setup with a small billable Claude request? Uses a fixed prompt, no tools or repository files, and test traffic.", default: true })) {

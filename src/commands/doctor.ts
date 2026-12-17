@@ -6,8 +6,8 @@ import { readCredentials } from "../config/credentials.js";
 import { readProjectConfig } from "../config/index.js";
 import { request, resolveAuth } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { noteIgnoredProject } from "../internal/projects.js";
-import { listWorkloads } from "../internal/workloads.js";
+import { resolveProjectRef, resolveWorkloadScope } from "../internal/projects.js";
+import { listProjectWorkloads, listWorkloads } from "../internal/workloads.js";
 
 const ListKeysResponseSchema = z.object({ keys: z.array(z.unknown()) }).passthrough();
 const ListModelsResponseSchema = z.object({ models: z.array(z.unknown()) }).passthrough();
@@ -32,8 +32,8 @@ export function registerDoctorCommand(
     .option("--json", "Output JSON")
     .option("--hosted", "Check hosted Orchestra readiness without provider calls.")
     .option("--probe", "After hosted checks pass, run one explicit tiny gateway probe.")
-    .option("--project-id <id>", "Deprecated and ignored: workloads belong to your organization.")
-    .option("--project <slug>", "Deprecated and ignored: workloads belong to your organization.")
+    .option("--project-id <id>", "Optional: also check this project id.")
+    .option("--project <slug>", "Optional: also check this project.")
     .option("--org <id>", "Org id to use.")
     .action(async function (this: Command, opts: DoctorOpts) {
       if (!opts.hosted) {
@@ -49,7 +49,6 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
   let nextCommand = "orchestra login --email you@company.com";
   let auth: ReturnType<typeof resolveAuth> | null = null;
 
-  noteIgnoredProject(opts);
   try {
     readCredentials();
     auth = resolveAuth(opts.org ?? readProjectConfig()?.org_id);
@@ -72,11 +71,24 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
     await request({ url: `/admin/v1/orgs/${auth!.orgId}/models`, orgId: auth!.orgId }, ListModelsResponseSchema);
   });
 
+  // A named or pinned project is checked and kept; otherwise workloads are
+  // checked across the organization.
+  const scope = resolveWorkloadScope({ org: opts.org, project: opts.project, projectId: opts.projectId });
+  let project: { id: string; slug: string | null } | null = null;
+  if (scope.project) {
+    await check("project", checks, async () => {
+      project = await resolveProjectRef(auth!, scope.project!);
+    });
+  }
+  const resolvedProject = project as { id: string; slug: string | null } | null;
+
   await check("workloads", checks, async () => {
-    await listWorkloads(auth!);
+    if (scope.project && !resolvedProject) throw new Error("project not resolved");
+    if (resolvedProject) await listProjectWorkloads(auth!, resolvedProject.id);
+    else await listWorkloads(auth!);
   });
 
-  nextCommand = "orchestra gateway probe --provider anthropic";
+  nextCommand = `orchestra gateway probe --provider anthropic${resolvedProject?.slug ? ` --project ${resolvedProject.slug}` : ""}`;
 
   if (opts.probe && checks.every((entry) => entry.ok)) {
     await check("gateway probe", checks, async () => {
@@ -87,6 +99,7 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
           "content-type": "application/json",
           "x-api-key": auth!.token,
           "anthropic-version": "2023-06-01",
+          ...(resolvedProject?.slug ? { "x-understudy-project": resolvedProject.slug } : {}),
         },
         body: JSON.stringify({
           model: "claude-3-5-haiku-latest",

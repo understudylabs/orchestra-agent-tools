@@ -75,8 +75,9 @@ node dist/bin.js status --json
    orchestra status --json
    ```
 
-   Extract `org_id` from the output. Workloads belong to the organization, so
-   no project is needed. If not signed in, route
+   Extract `org_id` from the output, and `project_slug` if the repository
+   pins one: commands then report on that project. Without a pin they cover
+   the organization. If not signed in, route
    to [`../use-understudy-gateway/SKILL.md`](../use-understudy-gateway/SKILL.md).
 
 2. **Ground in volume first — one org-wide call.** Before analyzing or
@@ -96,7 +97,7 @@ node dist/bin.js status --json
    low-leverage generic advice about workloads that barely run.
 
    Organization reporting has no pricing-coverage block. Use
-   `orchestra reporting cost-breakdown` before treating the cost ranking as
+   `orchestra reporting cost-breakdown --workload-id <workload>` before treating the cost ranking as
    complete enough for an exact billing claim.
 
 3. Pull the unified per-workload view:

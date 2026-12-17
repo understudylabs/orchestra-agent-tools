@@ -55,8 +55,10 @@ export function registerProjectsCommand(program: Command): void {
     .command("projects")
     .description("Deprecated: workloads now belong to your organization. Manage legacy projects in the current org.");
 
-  projects.hook("preAction", () => {
-    process.stderr.write(`${PROJECTS_DEPRECATION_NOTICE}\n`);
+  // Plain-text notices would break callers that parse stderr as JSON, so
+  // JSON mode stays silent; the help text carries the deprecation there.
+  projects.hook("preAction", (_command, action) => {
+    if (!isJsonMode(action)) process.stderr.write(`${PROJECTS_DEPRECATION_NOTICE}\n`);
   });
 
   projects

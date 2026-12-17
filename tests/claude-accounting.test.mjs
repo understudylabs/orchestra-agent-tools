@@ -30,6 +30,10 @@ test('customer API accounting preserves failed calls and unknown prices and reje
   const originalFetch = globalThis.fetch;
   const session = {org:scope.org,workload:'example',session_id:'session',traceparent:`00-${scope.traceId}-bbbbbbbbbbbbbbbb-01`,environment:'test',created_at:scope.startedAt,gateway_url:'https://synthetic.example.test'};
   let mode = 'missing';
+  // When true, the organization name lookup reaches another workload, as when
+  // an alias in the default project shadows the name.
+  let shadowed = false;
+  const projectCalls = [];
   const cost = call => ({...call,org_id:scope.org,provider:'managed',served_model:'example',unpriced_reason:null,cost_categories:null,coverage:page([]).coverage,generated_at:call.ts,pricing_status:'priced',customer_cost_usd:0.01});
   try {
     process.env.HOME = root;
@@ -39,8 +43,10 @@ test('customer API accounting preserves failed calls and unknown prices and reje
       const url = new URL(String(input));
       let body;
       let status = 200;
-      assert.equal(url.pathname.includes('/projects'),false,'session accounting must not call project routes');
-      if (url.pathname.endsWith(`/orgs/${scope.org}/workloads/example`)) body = {id:'workload',name:'example',project_id:'project'};
+      if (url.pathname.includes('/projects')) projectCalls.push(url.pathname);
+      if (url.pathname.endsWith(`/orgs/${scope.org}/workloads/example`)) body = shadowed ? {id:'other_workload',name:'example-renamed',project_id:'default_project'} : {id:'workload',name:'example',project_id:'project'};
+      else if (url.pathname.endsWith(`/orgs/${scope.org}/projects`)) body = {projects:[{id:'project',slug:'legacy'}],cursor:null};
+      else if (url.pathname.endsWith(`/orgs/${scope.org}/projects/project/workloads`)) body = {workloads:[{id:'workload',name:'example'}],cursor:null};
       else if (url.pathname.endsWith(`/request-logs/traces/${scope.traceId}`)) {
         assert.equal(url.searchParams.has('session_id'),false);
         assert.equal(url.searchParams.get('request_environment'),'test');
@@ -71,6 +77,17 @@ test('customer API accounting preserves failed calls and unknown prices and reje
     assert.deepEqual(captures.capture_unknown_request_ids, [row(2).request_id]);
     assert.equal(captures.records[0].capture_verification, 'not_captured');
     assert.equal(captures.records[1].capture_verification, 'unknown');
+    assert.deepEqual(projectCalls, [], 'sessions without a project resolve in the organization');
+    // A session saved with a project keeps resolving inside that project, even
+    // when the bare name would now reach another workload.
+    shadowed = true;
+    mode = 'unpriced';
+    const legacy = await accountClaudeSession({ ...session, project: 'legacy' });
+    assert.equal(legacy.requests, 2);
+    assert.ok(projectCalls.includes(`/admin/v1/orgs/${scope.org}/projects/project/workloads`));
+    await assert.rejects(accountClaudeSession(session), /another project|scope mismatch/);
+    shadowed = false;
+    mode = 'unknown';
     const notRequested = await accountClaudeSession(session);
     assert.ok(notRequested.records.every(record => record.capture_verification === 'not_requested'));
     mode = 'foreign';

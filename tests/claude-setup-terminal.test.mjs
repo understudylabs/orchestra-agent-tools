@@ -97,9 +97,7 @@ for (const scenario of ['fresh', 'stale', 'wrong-code', 'still-denied', 'inferen
           if(scenario==='fresh') assert.match(stdout,/INTERACTIVE_TTY=true,true,true/);
         }
         const state=JSON.parse(readFileSync(join(config,'claude-native.json')));
-        assert.equal(state.config.org,'org_example');assert.equal(state.config.project,undefined);assert.equal(state.config.workload,'claude-code');assert.equal(state.config.environment,'production');
-        assert.match(stdout,/--project and --project-id are no longer needed/);
-        assert.ok(!requests.some(r=>r.path.includes('/projects')),'setup must not call project routes');
+        assert.equal(state.config.org,'org_example');assert.equal(state.config.project,'coding','an explicit --project is kept and sent as a header');assert.equal(state.config.workload,'claude-code');assert.equal(state.config.environment,'production');
         const settings=JSON.parse(readFileSync(settingsPath));
         assert.equal(settings.theme,'dark'); assert.equal(settings.env.USER_SETTING,'keep');
         assert.equal(JSON.parse(readFileSync(join(home,'.claude','.claude.json'))).hasCompletedOnboarding,true);

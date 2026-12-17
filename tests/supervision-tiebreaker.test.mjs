@@ -183,7 +183,8 @@ test("analysis verifies the served model, caches private evidence, and records j
   assert.equal(fresh.prompt_tokens, 123);
   assert.equal(calls, 1);
   assert.equal(requestHeaders["x-understudy-workload"], "supervision-judge");
-  assert.equal(requestHeaders["x-understudy-project"], undefined);
+  // The confirmed route names a project, so the request carries it.
+  assert.equal(requestHeaders["x-understudy-project"], "rehearsal");
   const sent = requestBody.messages.at(-1).content;
   assert.doesNotMatch(sent, /teacher output/);
   assert.doesNotMatch(sent, /must stay local/);

@@ -45,9 +45,10 @@ Use `node dist/bin.js` in place of `understudy` below when necessary.
 
 ## Explicit trace flow
 
-1. Traces resolve across the organization; no project is needed. Pass
-   `--workload` only when the developer supplied or requested that narrower
-   scope.
+1. Traces resolve across the organization. Pass `--workload` (and
+   `--project` when its name is shared across projects) only when the
+   developer supplied or requested that narrower scope. A repository pinned
+   to a project limits the export to that project.
 2. For redacted metadata, run:
 
    ```sh
