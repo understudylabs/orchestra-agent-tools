@@ -9,7 +9,6 @@ source to the coding agent and this compiler locally:
 
 ```sh
 orchestra evals build \
-  --project <project> \
   --workload <workload> \
   --name <eval-name>
 ```

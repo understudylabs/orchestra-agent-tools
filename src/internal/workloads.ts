@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { findProjectRoot } from "../config/paths.js";
-import { request, type RequestResponse } from "./http.js";
-import { type ResolvedProject } from "./projects.js";
+import { request, UnderstudyApiError, type ResolvedAuth } from "./http.js";
+import { resolveProjectRef, type WorkloadScope } from "./projects.js";
 
 export const WORKLOAD_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
@@ -23,8 +23,10 @@ export const WorkloadSchema = z.object({
 
 const ListWorkloadsResponseSchema = z.object({
   workloads: z.array(WorkloadSchema),
-  cursor: z.string().nullable().optional(),
 }).passthrough();
+
+/** A workload read from an organization route always names its project. */
+export const ResolvedWorkloadSchema = WorkloadSchema.extend({ project_id: z.string().min(1) });
 
 const RouteResponseSchema = z.object({
   workload_id: z.string().optional(),
@@ -35,29 +37,42 @@ const RouteResponseSchema = z.object({
 }).passthrough();
 
 export type Workload = z.infer<typeof WorkloadSchema>;
+export type ResolvedWorkload = z.infer<typeof ResolvedWorkloadSchema>;
 export type RouteResponse = z.infer<typeof RouteResponseSchema>;
 
-export async function listWorkloads(project: ResolvedProject): Promise<Workload[]> {
-  const result: Workload[] = [];
+/** `/admin/v1/orgs/:org_id/workloads[/:workload]`, where a workload is an id or a name. */
+export function orgWorkloadsPath(orgId: string, workload?: string): string {
+  const base = `/admin/v1/orgs/${encodeURIComponent(orgId)}/workloads`;
+  return workload === undefined ? base : `${base}/${encodeURIComponent(workload)}`;
+}
+
+export async function listWorkloads(auth: ResolvedAuth): Promise<Workload[]> {
+  const res = await request({ url: orgWorkloadsPath(auth.orgId), orgId: auth.orgId }, ListWorkloadsResponseSchema);
+  assertUniqueIds(res.data.workloads);
+  return res.data.workloads;
+}
+
+const ProjectWorkloadPageSchema = z.object({
+  workloads: z.array(WorkloadSchema),
+  cursor: z.string().nullable().optional(),
+}).passthrough();
+
+/** List one project's workloads through its project route. */
+export async function listProjectWorkloads(auth: ResolvedAuth, projectId: string): Promise<ResolvedWorkload[]> {
+  const result: ResolvedWorkload[] = [];
   const seenCursors = new Set<string>();
-  const seenIds = new Set<string>();
   let cursor: string | null = null;
   do {
     const suffix: string = cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`;
-    const res: RequestResponse<z.infer<typeof ListWorkloadsResponseSchema>> = await request(
-      {
-        url: `/admin/v1/orgs/${encodeURIComponent(project.auth.orgId)}/projects/${encodeURIComponent(project.projectId)}/workloads${suffix}`,
-        orgId: project.auth.orgId,
-      },
-      ListWorkloadsResponseSchema,
-    );
+    const res: { data: z.infer<typeof ProjectWorkloadPageSchema> } = await request({
+      url: `/admin/v1/orgs/${encodeURIComponent(auth.orgId)}/projects/${encodeURIComponent(projectId)}/workloads${suffix}`,
+      orgId: auth.orgId,
+    }, ProjectWorkloadPageSchema);
     for (const workload of res.data.workloads) {
-      if (workload.project_id !== undefined && workload.project_id !== project.projectId) {
+      if (workload.project_id !== undefined && workload.project_id !== projectId) {
         throw new Error("Workload inventory returned a different project.");
       }
-      if (seenIds.has(workload.id)) throw new Error("Workload inventory repeated an ID across pages.");
-      seenIds.add(workload.id);
-      result.push(workload);
+      result.push({ ...workload, project_id: projectId });
     }
     cursor = res.data.cursor ?? null;
     if (cursor !== null) {
@@ -65,40 +80,90 @@ export async function listWorkloads(project: ResolvedProject): Promise<Workload[
       seenCursors.add(cursor);
     }
   } while (cursor !== null);
+  assertUniqueIds(result);
   return result;
 }
 
-export async function resolveWorkload(project: ResolvedProject, value: string): Promise<Workload> {
+function assertUniqueIds(workloads: Workload[]): void {
+  const seenIds = new Set<string>();
+  for (const workload of workloads) {
+    if (seenIds.has(workload.id)) throw new Error("Workload inventory repeated an ID.");
+    seenIds.add(workload.id);
+  }
+}
+
+export interface ResolveWorkloadOptions {
+  /**
+   * The command will change the workload. A bare name is then refused when it
+   * can reach more than one workload, so a change never lands on a workload
+   * the caller did not mean.
+   */
+  forChange?: boolean;
+}
+
+/**
+ * Resolve a workload by id or name. With a named or pinned project, the
+ * workload is looked up inside that project. Otherwise names resolve across
+ * the organization the same way the gateway resolves `x-understudy-workload`.
+ */
+export async function resolveWorkload(
+  scope: WorkloadScope,
+  value: string,
+  options: ResolveWorkloadOptions = {},
+): Promise<ResolvedWorkload> {
   if (!value) {
     throw new Error("workload is required.");
   }
-  if (value.startsWith("usp_")) {
-    return {
-      id: value,
-      project_id: project.projectId,
-      name: value,
-    };
+  const { auth } = scope;
+  if (scope.project) {
+    const project = await resolveProjectRef(auth, scope.project);
+    const workloads = await listProjectWorkloads(auth, project.id);
+    const byId = workloads.find((candidate) => candidate.id === value);
+    if (byId) return byId;
+    const matches = workloads.filter((candidate) => candidate.name === value);
+    if (matches.length > 1) throw new Error(`Workload name ${value} is ambiguous. Select an exact workload ID.`);
+    if (!matches[0]) {
+      throw new Error(`No workload named ${value} in project ${project.slug ?? project.id}. Run \`orchestra workloads list\` or create it.`);
+    }
+    return matches[0];
   }
-  const workloads = await listWorkloads(project);
-  const matches = workloads.filter((candidate) => candidate.name === value);
-  if (matches.length > 1) throw new Error(`Workload name ${value} is ambiguous. Select an exact workload ID.`);
-  const workload = matches[0];
-  if (!workload) {
-    const projectLabel = project.projectSlug ?? project.projectId;
-    throw new Error(`No workload named ${value} in project ${projectLabel}. Run \`orchestra workloads list\` or create it.`);
+  let workload: ResolvedWorkload;
+  try {
+    workload = (await request({ url: orgWorkloadsPath(auth.orgId, value), orgId: auth.orgId }, ResolvedWorkloadSchema)).data;
+  } catch (error) {
+    if (error instanceof UnderstudyApiError && error.status === 404) {
+      throw new UnderstudyApiError({
+        status: error.status,
+        errorType: error.errorType,
+        requestId: error.requestId,
+        message: `No single workload named ${value} in this organization: none exists, or more than one shares the name. Pass the workload ID or --project <slug>, or run \`orchestra workloads list\`.`,
+      });
+    }
+    throw error;
+  }
+  if (options.forChange && workload.id !== value) {
+    const others = (await listWorkloads(auth))
+      .filter((candidate) => candidate.name === value && candidate.id !== workload.id)
+      .map((candidate) => candidate.id);
+    if (others.length > 0) {
+      throw new Error(
+        `Workload name ${value} reaches ${workload.id}, but another workload is also named ${value} (${others.join(", ")}). ` +
+        "Pass the exact workload ID, or --project <slug>, so the change lands on the workload you mean.",
+      );
+    }
   }
   return workload;
 }
 
 export async function setWorkloadRoute(
-  project: ResolvedProject,
+  auth: ResolvedAuth,
   workload: Workload,
   body: { model_id: string | null; route_traffic_pct?: number },
 ): Promise<RouteResponse> {
   const res = await request(
     {
-      url: `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}/workloads/${encodeURIComponent(workload.id)}/route`,
-      orgId: project.auth.orgId,
+      url: `${orgWorkloadsPath(auth.orgId, workload.id)}/route`,
+      orgId: auth.orgId,
       method: "PUT",
       body,
     },
@@ -134,12 +199,12 @@ export function routeSnapshotPath(projectId: string, workloadId: string): string
   return join(findProjectRoot(), ".understudy", "routes", projectId, workloadId, "last-route.json");
 }
 
-export function writeRouteSnapshot(project: ResolvedProject, workload: Workload): string {
-  const path = routeSnapshotPath(project.projectId, workload.id);
+export function writeRouteSnapshot(auth: ResolvedAuth, workload: ResolvedWorkload): string {
+  const path = routeSnapshotPath(workload.project_id, workload.id);
   const snapshot: RouteSnapshot = {
     schema_version: "understudy.route_snapshot.v1",
-    org_id: project.auth.orgId,
-    project_id: project.projectId,
+    org_id: auth.orgId,
+    project_id: workload.project_id,
     workload_id: workload.id,
     workload_name: workload.name ?? null,
     previous: {

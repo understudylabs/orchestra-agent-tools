@@ -69,13 +69,13 @@ Also confirm the developer can actually trigger one call: an npm script, a
 CLI invocation, a test, or a curl to their own app. If they cannot, stop —
 there is nothing to capture yet.
 
-## Step 2 — Sign in and pick the project (~2 min, skipped if done)
+## Step 2 — Sign in (~2 min, skipped if done)
 
 Reuse the login/key flow in
 [`../use-understudy-gateway/SKILL.md`](../use-understudy-gateway/SKILL.md) —
 do not duplicate it here. In short: `orchestra status --json`; if not signed
 in, the two-phase `orchestra login --email` / `--code` flow; then confirm
-`orchestra projects list --json`. Gateway capture is on by default for
+`orchestra workloads list --json`. Gateway capture is on by default for
 gateway traffic, so no extra capture toggle is needed.
 
 ## Step 3 — Redirect with zero code changes
@@ -105,7 +105,7 @@ Trigger exactly one real call through the app, then confirm the capture
 landed before saying anything succeeded:
 
 ```sh
-orchestra captures list --json          # newest capture should match the test call
+orchestra captures list --workload <workload> --json   # newest capture should match the test call
 orchestra instrument --check --json     # local sanity: env redirect + capture presence
 ```
 

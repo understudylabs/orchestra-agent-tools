@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  ORG_WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN,
   WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN,
   WorkloadTraceExportPageRequestSchema,
   WorkloadTraceExportPageSchema,
@@ -105,6 +106,11 @@ test("workload trace export pins the cross-repository API contract", () => {
   const digest = createHash("sha256").update(JSON.stringify(golden)).digest("hex");
   assert.equal(digest, GOLDEN_WORKLOAD_CAPTURE_EXPORT_SHA256);
   assert.equal(WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN, golden.route_pattern);
+  // The CLI calls the organization twin of the pinned route; only the path differs.
+  assert.equal(
+    ORG_WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN,
+    golden.route_pattern.replace("/projects/:project_id", ""),
+  );
   assert.deepEqual(
     WorkloadTraceExportPageRequestSchema.parse(golden.first_request),
     golden.first_request,

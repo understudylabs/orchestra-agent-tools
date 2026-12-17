@@ -17,7 +17,9 @@ export const ProjectConfigSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9-]{1,62}$/, {
       message:
         "project_slug must match /^[a-z0-9][a-z0-9-]{1,62}$/ (lowercase, digits, hyphens; 2–63 chars; cannot start with '-')",
-    }),
+    })
+    // Kept in older configs; workloads now belong to the organization.
+    .optional(),
 });
 
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;

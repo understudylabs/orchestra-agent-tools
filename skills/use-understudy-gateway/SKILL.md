@@ -104,10 +104,10 @@ node dist/bin.js status --json
    Orchestra sign-in email and pass the code to `orchestra login --code`. Read
    only that email, and do not persist the code anywhere else.
 
-3. Confirm project/key readiness:
+3. Confirm workload/key readiness:
 
    ```sh
-   orchestra projects list --json
+   orchestra workloads list --json
    orchestra keys list --json
    ```
 
@@ -169,9 +169,9 @@ models by public id.
    then clear:
 
    ```sh
-   orchestra workloads create --project-id <project-id> \
+   orchestra workloads create \
      --from-card .understudy/workload-discovery/workload-card.json
-   orchestra workloads route <workload-name> --project-id <project-id> --clear
+   orchestra workloads route <workload-name> --clear
    ```
 
    Use the card's `workload_name` when set, otherwise its `workload_id`, as
@@ -182,8 +182,9 @@ models by public id.
    fixed, while adapting endpoint and parameter names to each model using
    [model compatibility](references/model-compatibility.md). Record those
    adaptations; do not change prompts or tool permissions to make an arm pass.
-   Send `x-understudy-project` and `x-understudy-workload` on
-   every request so the run does not accidentally use the org default workload.
+   Send `x-understudy-workload` on every request so the run does not
+   accidentally use the org default workload. Add `x-understudy-project` when
+   the workload name is shared across projects (see below).
 
 4. Record the legibility headers for every row: `x-understudy-mode`,
    `x-understudy-route`, and `x-understudy-effective-model`. Treat rows where the
@@ -231,10 +232,16 @@ comparing a workload's quality and cost across the split.
    iterate over listed catalog ids in the request body.
 
    **Selecting the workload per request.** The gateway resolves which workload's
-   route serves a request from two optional headers: `x-understudy-project`
-   (project slug) and `x-understudy-workload` (workload name). Absent headers
-   fall back to the org's default workload — whose route may rewrite the model.
-   A bench harness should always send both headers and **never assume
+   route serves a request from the optional `x-understudy-workload` header
+   (workload name), looked up across the whole organization. An absent header
+   falls back to the org's default workload — whose route may rewrite the model.
+   A name resolves in the org's default project first, including old names
+   kept as aliases after a rename, then to the one workload with that name.
+   When another project holds the same name, send `x-understudy-project`
+   (project slug) too, so requests reach that project's workload. Check with
+   `orchestra workloads show <name> --json`: if the `id` is not the workload you
+   meant, pass `--project <slug>` to the CLI and send the project header.
+   A bench harness should always send the workload header and **never assume
    requested == served**: read the canonical legibility headers the gateway
    returns on every response — `x-understudy-mode` (managed/byo),
    `x-understudy-route` (`primary` / `understudy` / `fallback`), and
@@ -248,7 +255,7 @@ comparing a workload's quality and cost across the split.
    card id that was never registered returns not-found.
 
    ```sh
-   orchestra workloads create --project-id <project-id> \
+   orchestra workloads create \
      --from-card .understudy/workload-discovery/workload-card.json
    ```
 
@@ -261,7 +268,7 @@ comparing a workload's quality and cost across the split.
    name create used (card `workload_name` or `workload_id`):
 
    ```sh
-   orchestra workloads route <workload-name> --project-id <project-id> --model-id gemma-4-12b --traffic-pct 30
+   orchestra workloads route <workload-name> --model-id gemma-4-12b --traffic-pct 30
    ```
 
    Clearing the route (`--clear` in place of the model/traffic flags) returns the

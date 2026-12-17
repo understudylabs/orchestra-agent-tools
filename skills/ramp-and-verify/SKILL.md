@@ -93,7 +93,7 @@ tier). The dial's hosted split semantics are documented at
 [docs.understudylabs.com/concepts/routing](https://docs.understudylabs.com/concepts/routing).
 At each tier:
 
-1. `orchestra routes set <workload> --project <p> --model-id <id>
+1. `orchestra routes set <workload> --model-id <id>
    --traffic-pct <pct>` — after approval.
 2. **Soak.** Hold the tier for an agreed window (hours at 5%, a day at 25%)
    while traffic accumulates.

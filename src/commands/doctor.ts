@@ -6,8 +6,8 @@ import { readCredentials } from "../config/credentials.js";
 import { readProjectConfig } from "../config/index.js";
 import { request, resolveAuth } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { listProjects, resolveProject } from "../internal/projects.js";
-import { listWorkloads } from "../internal/workloads.js";
+import { resolveProjectRef, resolveWorkloadScope } from "../internal/projects.js";
+import { listProjectWorkloads, listWorkloads } from "../internal/workloads.js";
 
 const ListKeysResponseSchema = z.object({ keys: z.array(z.unknown()) }).passthrough();
 const ListModelsResponseSchema = z.object({ models: z.array(z.unknown()) }).passthrough();
@@ -32,8 +32,8 @@ export function registerDoctorCommand(
     .option("--json", "Output JSON")
     .option("--hosted", "Check hosted Orchestra readiness without provider calls.")
     .option("--probe", "After hosted checks pass, run one explicit tiny gateway probe.")
-    .option("--project-id <id>", "Project id for hosted checks.")
-    .option("--project <slug>", "Project slug for hosted checks.")
+    .option("--project-id <id>", "Optional: also check this project id.")
+    .option("--project <slug>", "Optional: also check this project.")
     .option("--org <id>", "Org id to use.")
     .action(async function (this: Command, opts: DoctorOpts) {
       if (!opts.hosted) {
@@ -63,18 +63,6 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
     if (!res.ok) throw new Error(`status ${res.status}`);
   });
 
-  await check("projects", checks, async () => {
-    const projects = await listProjects(auth!);
-    if (projects.length === 0) {
-      throw new Error("no projects");
-    }
-  });
-
-  let projectResolved: Awaited<ReturnType<typeof resolveProject>> | null = null;
-  await check("project selection", checks, async () => {
-    projectResolved = await resolveProject({ org: opts.org, projectId: opts.projectId, project: opts.project });
-  });
-
   await check("keys", checks, async () => {
     await request({ url: `/admin/v1/orgs/${auth!.orgId}/api_keys`, orgId: auth!.orgId }, ListKeysResponseSchema);
   });
@@ -83,14 +71,24 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
     await request({ url: `/admin/v1/orgs/${auth!.orgId}/models`, orgId: auth!.orgId }, ListModelsResponseSchema);
   });
 
+  // A named or pinned project is checked and kept; otherwise workloads are
+  // checked across the organization.
+  const scope = resolveWorkloadScope({ org: opts.org, project: opts.project, projectId: opts.projectId });
+  let project: { id: string; slug: string | null } | null = null;
+  if (scope.project) {
+    await check("project", checks, async () => {
+      project = await resolveProjectRef(auth!, scope.project!);
+    });
+  }
+  const resolvedProject = project as { id: string; slug: string | null } | null;
+
   await check("workloads", checks, async () => {
-    if (!projectResolved) throw new Error("project not resolved");
-    await listWorkloads(projectResolved);
+    if (scope.project && !resolvedProject) throw new Error("project not resolved");
+    if (resolvedProject) await listProjectWorkloads(auth!, resolvedProject.id);
+    else await listWorkloads(auth!);
   });
 
-  const resolvedForNext = projectResolved as Awaited<ReturnType<typeof resolveProject>> | null;
-  const projectLabel = resolvedForNext?.projectSlug ?? resolvedForNext?.projectId ?? "rehearsal";
-  nextCommand = `orchestra gateway probe --provider anthropic --project ${projectLabel}`;
+  nextCommand = `orchestra gateway probe --provider anthropic${resolvedProject?.slug ? ` --project ${resolvedProject.slug}` : ""}`;
 
   if (opts.probe && checks.every((entry) => entry.ok)) {
     await check("gateway probe", checks, async () => {
@@ -101,7 +99,7 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
           "content-type": "application/json",
           "x-api-key": auth!.token,
           "anthropic-version": "2023-06-01",
-          ...(resolvedForNext?.projectSlug ? { "x-understudy-project": resolvedForNext.projectSlug } : {}),
+          ...(resolvedProject?.slug ? { "x-understudy-project": resolvedProject.slug } : {}),
         },
         body: JSON.stringify({
           model: "claude-3-5-haiku-latest",

@@ -60,35 +60,27 @@ Identify the source shape first:
   existing tooling (`aws s3`, `rclone`, `wrangler`); pull to a local staging
   dir.
 - **Provider log export**: JSONL/CSV of historical calls.
-- **Orchestra frozen cohort**: select only workload-scoped, redacted capture
-  metadata, review the summary, freeze the exact references, and materialize
-  that auditable cohort locally:
+- **Orchestra workload captures**: download one complete raw workload day and
+  build a local eval project from it:
 
   ```sh
-  orchestra evals create --project <slug> --workload <name> \
-    --last 14d --name <name>
+  orchestra evals build --workload <name> --name <name> --yes
   ```
 
-  The command shows how many eligible captures it found and asks before it
-  freezes or downloads anything. Use `--yes` for non-interactive automation.
-  Use the lower-level commands when the developer needs to inspect or edit the
-  redacted selection before freezing it:
+  The command asks before it downloads anything that may contain prompts or
+  completions; `--yes` approves that for non-interactive automation. To look
+  at redacted capture metadata first, without downloading any bodies, list
+  candidates for a window:
 
   ```sh
-  orchestra evals catalog --project <slug> --workload <name> \
+  orchestra evals catalog --workload <name> \
     --from <iso> --to <iso> --limit 50 --seed <seed> \
     --out .understudy/evals/catalog.json --json
-  orchestra evals cohort create --project <slug> --workload <name> \
-    --from-catalog .understudy/evals/catalog.json --name <name> --json
-  orchestra evals cohort export <cohort-id> --project <slug> \
-    --workload <name> --out .understudy/evals/<cohort-id> --yes
   ```
 
-  The catalog contains metadata and content hashes, never prompt/response
-  bodies. The export is limited to the immutable cohort, verifies every
-  downloaded body against its server-recorded SHA-256, and writes no signed
-  URLs to disk. Do not bypass this with a project-wide R2 dump when the hosted
-  cohort API is available.
+  Add `--project <slug>` only when the workload name is shared across
+  projects. The catalog contains metadata and content hashes, never
+  prompt/response bodies. Do not bypass these commands with a project-wide R2 dump.
   Captures may carry either `workload_id` or the older `placement_id` — read
   both.
 

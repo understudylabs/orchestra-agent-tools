@@ -304,17 +304,17 @@ orchestra login --code 123456             # completes sign-in (non-TTY shells)
 orchestra doctor --hosted
 orchestra workloads list
 orchestra workloads create classify --capture
-orchestra gateway probe --provider anthropic --project rehearsal --workload classify
-orchestra captures list --project rehearsal --workload classify
-orchestra captures list --project rehearsal --workload classify --from 2026-06-07T10:14:00Z --to 2026-06-07T10:16:00Z --json
-orchestra captures export --request-ids-file request-ids.txt --project rehearsal --out .understudy/capture-batch --include-payload --yes
-orchestra traces export <trace-id> --project rehearsal --out .understudy/trace-exports --include-payload --yes
-orchestra traces export --trace-ids-file trace-ids.txt --project rehearsal --out .understudy/trace-exports --include-payload --yes
-orchestra traces export --project rehearsal --workload classify --date 2026-08-29 --out .understudy/trace-exports/day --include-payload --yes
-orchestra evals build --project rehearsal --workload classify --name classification-day --out .understudy/evals/classification-day --yes
-orchestra routes set classify --project rehearsal --model-id glm-5.1 --traffic-pct 10
-orchestra routes show classify --project rehearsal
-orchestra routes clear classify --project rehearsal
+orchestra gateway probe --provider anthropic --workload classify
+orchestra captures list --workload classify
+orchestra captures list --workload classify --from 2026-06-07T10:14:00Z --to 2026-06-07T10:16:00Z --json
+orchestra captures export --request-ids-file request-ids.txt --out .understudy/capture-batch --include-payload --yes
+orchestra traces export <trace-id> --out .understudy/trace-exports --include-payload --yes
+orchestra traces export --trace-ids-file trace-ids.txt --out .understudy/trace-exports --include-payload --yes
+orchestra traces export --workload classify --date 2026-08-29 --out .understudy/trace-exports/day --include-payload --yes
+orchestra evals build --workload classify --name classification-day --out .understudy/evals/classification-day --yes
+orchestra routes set classify --model-id glm-5.1 --traffic-pct 10
+orchestra routes show classify
+orchestra routes clear classify
 ```
 
 To correlate a database execution with hosted captures when no request ID was
@@ -340,7 +340,7 @@ injects `UNDERSTUDY_API_KEY`, `UNDERSTUDY_GATEWAY_URL`, and the non-secret
 `UNDERSTUDY_ORG_ID` when known into the child process; do not copy secrets
 into repo files or chat output.
 
-`doctor --hosted` checks credentials, gateway health, projects, keys, models,
+`doctor --hosted` checks credentials, gateway health, keys, models,
 and workloads without provider calls. `gateway probe` is an explicit tiny live
 call and prints request metadata, not the completion text. If you need BYOK for
 the probe, pass `--byok-env ENV_NAME`; the CLI reads the key from the
@@ -403,7 +403,7 @@ doctor
 login
 logout
 status
-projects
+projects (deprecated: workloads belong to your organization)
 keys
 models
 workloads
@@ -513,11 +513,11 @@ reconfigure and removal menu; it is also available in `orchestra init` and
 Desktop when done. For scripted setup:
 
 ```sh
-orchestra claude-desktop setup --org org_example --project coding --workload desktop --model claude-sonnet-5 --environment test --yes
+orchestra claude-desktop setup --org org_example --workload desktop --model claude-sonnet-5 --environment test --yes
 orchestra claude-desktop status
 ```
 
-Use an existing project/workload and a Claude model available to your organization.
+Use an existing workload and a Claude model available to your organization.
 The profile reads your saved Orchestra sign-in through a credential helper;
 it does not embed the API key. Future Desktop inference goes through that scope,
 including request/response capture when enabled by its policy. Terminal routing
@@ -542,7 +542,7 @@ Run Claude Code with persistent session and Git attribution using
 
 ### Use Claude Code through Orchestra by default
 
-Run `orchestra claude-setup` once to choose an organization, project, workload,
+Run `orchestra claude-setup` once to choose an organization, workload,
 traffic environment, and capture preferences. Your current model choice is preserved.
 The wizard offers a small billable request through Claude before reporting Ready.
 The check uses a fixed prompt with no tools or repository files and labels the
@@ -590,7 +590,7 @@ unchanged. Sign in with `orchestra login` first, then choose your scope and a
 native OpenAI model:
 
 ```sh
-orchestra codex --org org_example --project coding --workload codex --environment test --model <openai-model-id>
+orchestra codex --org org_example --workload codex --environment test --model <openai-model-id>
 ```
 
 For automation, append `-- exec --json "your task"`. The launcher prints an

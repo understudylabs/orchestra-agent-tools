@@ -5,7 +5,7 @@ child process. Install Claude Code and sign in with `orchestra login` first.
 Run from a named Git branch with a GitHub `origin` remote.
 
 ```sh
-orchestra claude --org org_example --project example --workload coding \
+orchestra claude --org org_example --workload coding \
   --environment test -- --model <gateway-model-id>
 ```
 
@@ -25,7 +25,7 @@ orchestra claude-session show <session-id>
 ```
 
 The original base commit and routing scope stay fixed across resume. A changed
-branch, repository, organization, project, workload, environment or gateway
+branch, repository, organization, workload, environment or gateway
 is rejected. Start a new session for another branch. Concurrent resumes,
 background/cloud sessions, automatic worktrees and Claude's own session
 switching flags are not supported.
@@ -48,7 +48,9 @@ The launcher gives each new session a persistent W3C traceparent header. This
 command reads the existing customer trace API, including failed requests and
 background calls carrying that trace ID, and joins customer billing records. It
 walks a frozen ingestion snapshot and checks every request against the session
-trace, organization, project, workload and environment. Re-run after
+trace, organization, workload and environment. The workload is looked up
+by name across the organization, or inside the session's project when the
+session was started with `--project`. Re-run after
 ingestion/pricing catches up. No platform changes are required. Resuming a
 session preserves its trace ID, so resumed invocations are accounted together.
 
@@ -84,7 +86,7 @@ created with `mktemp -d`, which is readable only by you.
 ```sh
 umask 077
 artifacts=$(mktemp -d)
-orchestra claude --org org_example --project example --workload coding \
+orchestra claude --org org_example --workload coding \
   --environment test -- --model <gateway-model-id> --max-budget-usd 1 \
   --output-format stream-json --verbose -p 'Describe this repository' \
   > "$artifacts/initial.jsonl"

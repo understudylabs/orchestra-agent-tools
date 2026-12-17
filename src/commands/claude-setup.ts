@@ -10,10 +10,9 @@ import { z } from "zod";
 import { stripVTControlCharacters } from "node:util";
 import { globalConfigDir } from "../config/paths.js";
 import { readCredentials, type Credentials } from "../config/credentials.js";
-import { listProjects, resolveProject } from "../internal/projects.js";
-import { chooseCodingProject } from "../onboarding/coding-project.js";
-import { chooseCodingWorkload } from "../onboarding/coding-workload.js";
-import { listWorkloads } from "../internal/workloads.js";
+import { resolveProjectRef } from "../internal/projects.js";
+import { chooseCodingWorkload, headerProjectFor } from "../onboarding/coding-workload.js";
+import { listProjectWorkloads, listWorkloads } from "../internal/workloads.js";
 import { request, resolveAuth, UnderstudyApiError } from "../internal/http.js";
 import { runAction } from "../internal/output.js";
 import { nativeClaudeHookStatus, repairNativeClaude, refreshNativeClaudeModels, claudeUpdateCommand, hasNativeClaudeSetup, checkClaudeVersion, enableNativeClaude, readNativeState, removeNativeClaude, storedNativeCredential } from "../claude-native.js";
@@ -101,7 +100,7 @@ async function signInForClaudeSetup(org: string) {
 export async function accessibleOrganization(choices: { name: string; value: string }[], supplied?: string, deps = {
   interactive: Boolean(process.stdin.isTTY),
   pick: (available: { name: string; value: string }[]) => select({ message: "Organization", choices: available }),
-  load: (org: string) => listProjects(resolveAuth(org)),
+  load: (org: string) => listWorkloads(resolveAuth(org)),
   recover: (another: boolean) => select({ message: "Organization access needs attention", choices: [
     { name: "Sign in again and continue setup (recommended)", value: "login" },
     ...(another ? [{ name: "Choose another organization", value: "another" }] : []),
@@ -123,7 +122,7 @@ export async function accessibleOrganization(choices: { name: string; value: str
       if (!deps.interactive && available.length !== 1) throw new Error("Supply --org in noninteractive mode.");
       selected = available.length === 1 ? available[0]!.value : await deps.pick(available);
     }
-    try { return { org: selected, name: available.find(choice => choice.value === selected)!.name, projects: await deps.load(selected) }; } catch (error) {
+    try { return { org: selected, name: available.find(choice => choice.value === selected)!.name, workloads: await deps.load(selected) }; } catch (error) {
       if (!(error instanceof UnderstudyApiError) || ![401, 403].includes(error.status)) throw error;
       const label = available.find(choice => choice.value === selected)?.name ?? selected;
       const reason = refreshed
@@ -174,7 +173,7 @@ export async function existingClaudeSetup(deps = {
 }): Promise<boolean> {
   if (!deps.exists()) return true;
   const state = deps.read();
-  deps.write(`Orchestra is already configured: ${state.config.org} / ${state.config.project} / ${state.config.workload} (${state.config.environment}).\nRun claude normally. Check health: orchestra claude-setup status. Remove: orchestra claude-setup remove.`);
+  deps.write(`Orchestra is already configured: ${[state.config.org, state.config.project, state.config.workload].filter(Boolean).join(" / ")} (${state.config.environment}).\nRun claude normally. Check health: orchestra claude-setup status. Remove: orchestra claude-setup remove.`);
   if (!deps.interactive) throw new Error("Setup is already configured; nothing changed. Run orchestra claude-setup interactively to keep, remove, or reconfigure it.");
   const action = await deps.select();
   if (action === "repair") { deps.write(JSON.stringify(deps.repair(), null, 2)); return false; }
@@ -199,18 +198,18 @@ export async function setupNativeClaude(opts: Options = {}) {
   const organizations = await organizationChoices(credentials);
   const accessible = await accessibleOrganization(organizations, opts.org);
   if (!accessible) return;
-  const { org, projects } = accessible;
+  const { org, workloads } = accessible;
   const organizationLabel = accessible.name;
   credentials = readCredentials();
   if (!credentials) throw new Error("Saved sign-in is no longer available. Run orchestra claude-setup again.");
   const auth = resolveAuth(org);
-  const project = await chooseCodingProject(org, credentials, projects, opts.project);
-  if (!project) return;
-  const resolved = await resolveProject({ org, project });
-  const workloads = await listWorkloads(resolved);
-  const selectedWorkload = await chooseCodingWorkload(resolved, workloads, opts.workload);
+  // --project limits the choice to one project and keeps it as a header.
+  const chosenProject = opts.project ? await resolveProjectRef(auth, { slug: opts.project }) : null;
+  const choices = chosenProject ? await listProjectWorkloads(auth, chosenProject.id) : workloads;
+  const selectedWorkload = await chooseCodingWorkload({ orgId: auth.orgId, projectId: chosenProject?.id }, choices, opts.workload);
   if (!selectedWorkload) return;
   const workload = selectedWorkload.name;
+  const project = chosenProject?.slug ?? await headerProjectFor(auth, selectedWorkload);
   const environment = z.enum(["test", "production"]).parse(await choose("How will you use Claude Code?", opts.environment, [{ name: "Everyday coding (Production — recommended)", value: "production" }, { name: "Setup checks and experiments (Test)", value: "test" }]));
   const model = opts.model;
   if (model) {
@@ -218,12 +217,12 @@ export async function setupNativeClaude(opts: Options = {}) {
     if (!catalog.some(candidate => candidate.id === model && candidate.id.startsWith("claude-"))) throw new Error("The requested Claude model is not available in this organization.");
   }
   const capture = selectedWorkload.capture_enabled;
-  process.stdout.write(`\n${version}\nDefault: ${organizationLabel} / ${project} / ${workload} (${environment})\nModel: ${model ?? "Use Claude’s current/default model; switch with /model"}\n\nThis user-level setup applies to future claude sessions across repositories. Model requests, responses, and repository/branch metadata will go through Orchestra.\nWorkload capture: ${capture === true ? "enabled" : capture === false ? "disabled" : "unknown"}. Retention follows workspace policy; this wizard does not verify retention.\nExisting settings are backed up privately. Remove with: orchestra claude-setup remove\n`);
+  process.stdout.write(`\n${version}\nDefault: ${organizationLabel} / ${project ? `${project} / ` : ""}${workload} (${environment})\nModel: ${model ?? "Use Claude’s current/default model; switch with /model"}\n\nThis user-level setup applies to future claude sessions across repositories. Model requests, responses, and repository/branch metadata will go through Orchestra.\nWorkload capture: ${capture === true ? "enabled" : capture === false ? "disabled" : "unknown"}. Retention follows workspace policy; this wizard does not verify retention.\nExisting settings are backed up privately. Remove with: orchestra claude-setup remove\n`);
   if (!opts.yes) {
     if (!process.stdin.isTTY) throw new Error("Use --yes to enable this persistent default after reviewing the routing and capture scope.");
     if (!await confirm({ message: "Use Orchestra for future Claude Code sessions?", default: true })) return;
   }
-  const result = enableNativeClaude({ version: 1, org, project, workload, environment, model, gateway_url: auth.gatewayUrl, harness_version: version }, fileURLToPath(new URL("../bin.js", import.meta.url)));
+  const result = enableNativeClaude({ version: 1, org, ...(project ? { project } : {}), workload, environment, model, gateway_url: auth.gatewayUrl, harness_version: version }, fileURLToPath(new URL("../bin.js", import.meta.url)));
   process.stdout.write(result.next + "\n");
   if (!opts.verify) {
     if (!process.stdin.isTTY || !await confirm({ message: "Verify setup with a small billable Claude request? Uses a fixed prompt, no tools or repository files, and test traffic.", default: true })) {
@@ -245,7 +244,7 @@ export async function verifyClaudeSetup(deps = {
   recover: () => select({ message: "Claude setup check failed", choices: [
     { name: "Retry the check", value: "retry" },
     { name: "Sign in again, then retry", value: "login" },
-    { name: "Change organization, project or workload", value: "change" },
+    { name: "Change organization or workload", value: "change" },
     { name: "Remove Orchestra and restore previous settings", value: "restore" },
     { name: "Keep configuration without verification", value: "keep" },
   ] }),

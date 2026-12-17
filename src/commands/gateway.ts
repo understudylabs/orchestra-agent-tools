@@ -41,8 +41,8 @@ export function registerGatewayCommand(program: Command): void {
     .description("Run one explicit tiny gateway completion probe.")
     .requiredOption("--provider <anthropic|openai>", "Provider-compatible API shape to probe.")
     .option("--model <id>", "Requested model id.")
-    .option("--project <slug>", "Project slug header.")
-    .option("--workload <name>", "Workload name header.")
+    .option("--workload <name>", "Workload name header. Without --project, names resolve across your organization.")
+    .option("--project <slug>", "Project slug header; sent whenever given, for older setups and names shared across projects.")
     .option("--byok-env <ENV_NAME>", "Read upstream provider key from this environment variable.")
     .option(
       "--no-stream",
@@ -98,7 +98,9 @@ async function runProbe(cmd: Command, opts: ProbeOpts): Promise<void> {
   } else {
     headers.authorization = `Bearer ${auth.token}`;
   }
-  if (opts.project) headers["x-understudy-project"] = opts.project;
+  // Send exactly the scope the caller asked for and report it back.
+  const project = opts.project;
+  if (project) headers["x-understudy-project"] = project;
   if (opts.workload) headers["x-understudy-workload"] = opts.workload;
   const tags = parseTags(opts.tag ?? []);
   if (Object.keys(tags).length > 0) {
@@ -145,7 +147,7 @@ async function runProbe(cmd: Command, opts: ProbeOpts): Promise<void> {
     model_matches_request: modelMatchesRequest,
     request_id: requestId,
     latency_ms: latencyMs,
-    project: opts.project ?? null,
+    project: project ?? null,
     workload: opts.workload ?? null,
     byok: Boolean(opts.byokEnv),
     response_kind: opts.stream ? "stream" : responseKind(text),

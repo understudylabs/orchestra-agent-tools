@@ -161,7 +161,7 @@ upload, spend, credential, deploy, or route change.
 
    ```sh
    orchestra models list --json
-   orchestra workloads route <workload-id> --project-id <project-id> --model-id glm-5.1 --traffic-pct 10
+   orchestra workloads route <workload-id> --model-id glm-5.1 --traffic-pct 10
    ```
 
    See [`SKILL.md`](SKILL.md) → A/B model routing for the full split mechanics
@@ -180,7 +180,7 @@ upload, spend, credential, deploy, or route change.
    change that is clearing the route back to full passthrough:
 
    ```sh
-   orchestra workloads route <workload-id> --project-id <project-id> --clear
+   orchestra workloads route <workload-id> --clear
    ```
 
    For a local artifact, rollback is restoring the previous `understudy.yaml` /

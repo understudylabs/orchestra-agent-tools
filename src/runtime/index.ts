@@ -8,7 +8,8 @@ import { readProjectConfig } from "../config/index.js";
  */
 export interface UnderstudyEnv {
   org_id: string;
-  project_slug: string;
+  /** @deprecated Only older configs carry a project; workloads belong to the organization. */
+  project_slug: string | null;
   api_key: string;
   gateway_url: string;
 }
@@ -56,7 +57,7 @@ export function requireUnderstudyEnv(): UnderstudyEnv {
 
   return {
     org_id: config.org_id,
-    project_slug: config.project_slug,
+    project_slug: config.project_slug ?? null,
     api_key: orgCredentials.api_key,
     gateway_url: orgCredentials.gateway_url,
   };

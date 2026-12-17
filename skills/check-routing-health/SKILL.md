@@ -69,15 +69,15 @@ node dist/bin.js status --json
 
 ## Flow
 
-1. Confirm auth and project:
+1. Confirm auth and organization:
 
    ```sh
    orchestra status --json
    ```
 
-   Extract `org_id` and `project_slug` from the output. Resolve the project
-   slug to a project id via `orchestra projects list --json` if needed — the
-   API path requires the `proj_...` id, not the slug. If not signed in, route
+   Extract `org_id` from the output, and `project_slug` if the repository
+   pins one: commands then report on that project. Without a pin they cover
+   the organization. If not signed in, route
    to [`../use-understudy-gateway/SKILL.md`](../use-understudy-gateway/SKILL.md).
 
 2. **Ground in volume first — one org-wide call.** Before analyzing or
@@ -97,13 +97,13 @@ node dist/bin.js status --json
    low-leverage generic advice about workloads that barely run.
 
    Organization reporting has no pricing-coverage block. Use
-   `orchestra reporting cost-breakdown` before treating the cost ranking as
+   `orchestra reporting cost-breakdown --workload-id <workload>` before treating the cost ranking as
    complete enough for an exact billing claim.
 
 3. Pull the unified per-workload view:
 
    ```sh
-   orchestra reporting workload-status --project <project> --window 24h --json
+   orchestra reporting workload-status --window 24h --json
    ```
 
    One row per workload: `status` (healthy | degraded | idle), the declared
@@ -135,16 +135,16 @@ node dist/bin.js status --json
 5. If `example_request_ids` are present, offer to look them up:
 
    ```sh
-   orchestra captures get <request-id> --project <project>
+   orchestra captures get <request-id>
    ```
 
    If they are empty (or the team needs more ids), pull recent capture
-   metadata for the project — request ids, timestamps, sizes; metadata only,
+   metadata for the workload — request ids, timestamps, sizes; metadata only,
    capture content stays behind the dashboard login
    ([`reference.md`](reference.md) § Captures metadata list):
 
    ```sh
-   orchestra captures list --project <project> --limit 25 --json
+   orchestra captures list --workload <workload> --limit 25 --json
    ```
 
 6. If any call fails or a number looks wrong, capture the
@@ -153,16 +153,16 @@ node dist/bin.js status --json
 
 7. If issues are found and the developer wants to roll back, route to
    [`../ramp-and-verify/SKILL.md`](../ramp-and-verify/SKILL.md) or clear the
-   route immediately with `orchestra routes clear <workload> --project <project>`.
+   route immediately with `orchestra routes clear <workload>`.
 
-**Project-scoped alternatives.** `usage-summary` remains the detail tool
-within one project when the org-wide view isn't enough: it carries what
+**Detail views.** `usage-summary` remains the detail tool when the
+org reporting view isn't enough: it carries what
 org reporting doesn't — the computed `cache_read_pct` share, a per-group
 `error_rate`, and multi-dimension `group_by` (e.g. `workload,day`). Raw
 cache token counts are in both:
 
 ```sh
-orchestra reporting usage --project <project> --window 7d --group-by workload,day --json
+orchestra reporting usage --window 7d --group-by workload,day --json
 ```
 
 See [`reference.md`](reference.md) § Usage summary. The

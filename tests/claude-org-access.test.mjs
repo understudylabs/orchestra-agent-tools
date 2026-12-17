@@ -74,14 +74,14 @@ test('inline sign-in reloads organizations and continues with refreshed access',
   const loaded = [];
   const result = await accessibleOrganization([choices[0]], undefined, {
     interactive: true,
-    load: async org => { loaded.push(org); if (!signedIn) throw denied(); return [{slug:'coding'}]; },
+    load: async org => { loaded.push(org); if (!signedIn) throw denied(); return [{id:'usp_coding',name:'claude-code'}]; },
     recover: async another => { assert.equal(another, false); return 'login'; },
     login: async org => { assert.equal(org, 'org_a'); signedIn = true; return true; },
     reload: async () => [choices[1]],
     pick: async () => { throw new Error('single org needs no prompt'); },
     write: () => {},
   });
-  assert.deepEqual(result, {org:'org_b',name:'Example B',projects:[{slug:'coding'}]});
+  assert.deepEqual(result, {org:'org_b',name:'Example B',workloads:[{id:'usp_coding',name:'claude-code'}]});
   assert.deepEqual(loaded, ['org_a','org_b']);
 });
 test('cancelled sign-in stops without reloading or assuming access', async () => {

@@ -45,7 +45,7 @@ function hooks(selected = spec(), changes = {}) {
         const ref = state.references.get(id);
         save(join(input.outputDirectory, `${encodeURIComponent(id)}.payload.json`), {
           schema_version: 4, request_id: id, ts: ref?.captured_at ?? "2024-04-01T08:00:00Z",
-          workos_org_id: input.orgId, project_id: input.projectId, workload_id: input.workloadId,
+          workos_org_id: input.orgId, project_id: selected.project_id, workload_id: input.workloadId,
           customer_request_body: JSON.stringify({ metadata: { task_id: "task_synthetic", user_id: "user_synthetic" } }),
           response_body: JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Synthetic result" } }] }),
         });
@@ -276,7 +276,7 @@ test("private source paths refuse symlinks at output and artifact boundaries", a
   assert.throws(() => readRolloutSources(spec(), root), /symlink/);
 });
 
-test("real customer workload discovery follows cursors and only performs GET", async t => {
+test("real customer workload discovery reads the organization workload list with one GET", async t => {
   isolatedCredentials(t);
   const oldFetch = globalThis.fetch; const oldKey = process.env.UNDERSTUDY_API_KEY;
   process.env.UNDERSTUDY_API_KEY = "synthetic-test-key";
@@ -284,15 +284,15 @@ test("real customer workload discovery follows cursors and only performs GET", a
   const urls = [];
   globalThis.fetch = async (url, init) => {
     urls.push(new URL(url)); assert.equal(init.method, "GET");
-    return new Response(JSON.stringify(urls.length === 1
-      ? { workloads: [{ id: "usp_before", name: "synthetic-before", project_id: "proj_synthetic" }], cursor: "next_synthetic" }
-      : { workloads: [{ id: "usp_after", name: "synthetic-after", project_id: "proj_synthetic" }], cursor: null }), { status: 200 });
+    return new Response(JSON.stringify({ workloads: [
+      { id: "usp_before", name: "synthetic-before", project_id: "proj_synthetic" },
+      { id: "usp_after", name: "synthetic-after", project_id: "proj_synthetic" },
+    ], default_project_id: "proj_synthetic" }), { status: 200 });
   };
   const setup = hooks(); delete setup.dependencies.listWorkloads;
   await acquireRolloutSources(spec(), temp(t), setup.dependencies);
-  assert.equal(urls.length, 2);
-  assert.equal(urls[0].pathname, "/admin/v1/orgs/org_synthetic/projects/proj_synthetic/workloads");
-  assert.equal(urls[1].searchParams.get("cursor"), "next_synthetic");
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].pathname, "/admin/v1/orgs/org_synthetic/workloads");
 });
 
 test("default acquisition uses only public metadata POST and scoped capture GET, unwrapping full capture envelopes", async t => {
@@ -303,7 +303,7 @@ test("default acquisition uses only public metadata POST and scoped capture GET,
   const selected = spec(); const calls = []; const records = new Map();
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname; calls.push([init.method, path]);
-    const prefix = "/admin/v1/orgs/org_synthetic/projects/proj_synthetic/workloads";
+    const prefix = "/admin/v1/orgs/org_synthetic/workloads";
     let body;
     if (path === prefix && init.method === "GET") body = { workloads: [selected.before, selected.after].map(row => ({ id: row.workload_id, name: row.workload_name })), cursor: null };
     else if (path.endsWith("/captures/export") && init.method === "POST") {

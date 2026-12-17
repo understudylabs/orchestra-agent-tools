@@ -47,7 +47,7 @@ The user may still choose one of three frontier routes:
   no capture, no routing, and any "gateway vs frontier" comparison is silently
   measuring the wrong path. This has happened in real onboarding. Before
   trusting a comparison run, verify the requests actually arrived:
-  `orchestra captures list` (or `orchestra status --json`) should show them;
+  `orchestra captures list --workload <workload>` (or `orchestra status --json`) should show them;
   if it doesn't, find the direct-wired key before re-running.
 
 ## Flow

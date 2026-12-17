@@ -44,7 +44,7 @@ grep -rnE 'baseURL|base_url|api\.openai\.com|api\.anthropic\.com|openrouter|api_
 
 1. Trigger exactly one call you can recognize (a distinctive prompt string
    helps).
-2. `orchestra captures list --json` — the newest capture's timestamp/model
+2. `orchestra captures list --workload <workload> --json` — the newest capture's timestamp/model
    should match the test call. `orchestra captures get <request-id>` shows
    the redacted summary.
 3. `orchestra instrument --check --json` — local, no network: reports which

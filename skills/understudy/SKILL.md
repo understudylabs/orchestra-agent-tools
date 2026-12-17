@@ -153,8 +153,7 @@ Identify the developer's current stage and load exactly one:
   (also owns repo inspection + eval-harness discovery/build). For a named
   workload already captured by Orchestra, the recommended route is
   `orchestra evals build`: it downloads one raw workload day and hands that
-  source to the coding agent for local verifier authoring. Do not use the
-  legacy sampled-cohort `evals create` path for this workflow.
+  source to the coding agent for local verifier authoring.
 - **App is running but no traces exist yet** — the developer wants capture
   flowing in minutes with no app-code changes ("instrument my app", "start
   capturing my LLM calls") → [`../instrument/SKILL.md`](../instrument/SKILL.md)

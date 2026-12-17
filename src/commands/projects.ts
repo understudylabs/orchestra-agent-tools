@@ -36,9 +36,16 @@ interface OrgOpt {
   org?: string;
 }
 
+const PROJECTS_DEPRECATION_NOTICE =
+  "note: projects are deprecated; workloads now belong to your organization.";
+
 /**
  * `understudy projects [list|create|switch|delete]` — project CRUD against the
  * admin API at `/admin/v1/orgs/:org_id/projects`.
+ *
+ * Deprecated: the gateway resolves workload names across the whole
+ * organization, so new setups do not need a project. The commands keep
+ * working for existing configurations and print one notice on stderr.
  *
  * Org is resolved from `~/.understudy/credentials.json`. If multiple
  * orgs are signed in, `--org <id>` is required to disambiguate.
@@ -46,7 +53,13 @@ interface OrgOpt {
 export function registerProjectsCommand(program: Command): void {
   const projects = program
     .command("projects")
-    .description("Manage Orchestra projects within the current org.");
+    .description("Deprecated: workloads now belong to your organization. Manage legacy projects in the current org.");
+
+  // Plain-text notices would break callers that parse stderr as JSON, so
+  // JSON mode stays silent; the help text carries the deprecation there.
+  projects.hook("preAction", (_command, action) => {
+    if (!isJsonMode(action)) process.stderr.write(`${PROJECTS_DEPRECATION_NOTICE}\n`);
+  });
 
   projects
     .command("list")

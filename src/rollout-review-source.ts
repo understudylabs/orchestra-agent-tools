@@ -141,7 +141,7 @@ export async function acquireRolloutSources(input: RolloutReviewSpec, outputDir:
         privateDirectory(stage);
         try {
           const summary = await (dependencies.exportBatch ?? exportCapturesByRequestIds)({
-            orgId: spec.org_id, projectId: spec.project_id, workloadId: spec[side].workload_id,
+            orgId: spec.org_id, workloadId: spec[side].workload_id,
             requestIds: batch.map(row => row.request_id), outputDirectory: stage, includePayload: true,
             concurrency: 4, retries: 2, resume: false,
           });
@@ -259,23 +259,12 @@ function validateCapture(spec: RolloutReviewSpec, side: Side, requestId: string,
 }
 
 async function listWorkloads(spec: RolloutReviewSpec) {
-  const schema = z.object({ workloads: z.array(WorkloadSchema), cursor: z.string().nullable().optional() }).passthrough();
-  const workloads: z.infer<typeof WorkloadSchema>[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    const response = await retry(() => request({
-      url: `/admin/v1/orgs/${encodeURIComponent(spec.org_id)}/projects/${encodeURIComponent(spec.project_id)}/workloads${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
-      orgId: spec.org_id, signal: AbortSignal.timeout(60_000),
-    }, schema));
-    workloads.push(...response.data.workloads);
-    cursor = response.data.cursor ?? null;
-    if (cursor !== null) {
-      if (!cursor || cursors.has(cursor) || response.data.workloads.length === 0) throw new Error("Workload listing returned an invalid continuation.");
-      cursors.add(cursor);
-    }
-  } while (cursor !== null);
-  return workloads;
+  const schema = z.object({ workloads: z.array(WorkloadSchema) }).passthrough();
+  const response = await retry(() => request({
+    url: `/admin/v1/orgs/${encodeURIComponent(spec.org_id)}/workloads`,
+    orgId: spec.org_id, signal: AbortSignal.timeout(60_000),
+  }, schema));
+  return response.data.workloads;
 }
 
 async function verifyWorkloads(spec: RolloutReviewSpec, list: NonNullable<RolloutSourceDependencies["listWorkloads"]>): Promise<void> {

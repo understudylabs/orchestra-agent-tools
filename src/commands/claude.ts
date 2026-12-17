@@ -20,7 +20,8 @@ export const ClaudeSessionSchema = z.object({
   branch: HeaderValue.nullable(),
   base_commit: z.string().regex(/^[a-f0-9]{40,64}$/).nullable(),
   org: HeaderValue,
-  project: HeaderValue,
+  // Present when the session was started with a project (older setups or a name shared across projects); it is then sent as a header.
+  project: HeaderValue.optional(),
   workload: HeaderValue,
   environment: z.enum(["test", "production"]),
   gateway_url: z.string().url(),
@@ -69,7 +70,7 @@ export function claudeEnvironment(env: NodeJS.ProcessEnv, session: Session, toke
   result.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   result.ANTHROPIC_CUSTOM_HEADERS = [
     `x-understudy-environment: ${session.environment}`,
-    `x-understudy-project: ${session.project}`,
+    ...(session.project ? [`x-understudy-project: ${session.project}`] : []),
     `x-understudy-workload: ${session.workload}`,
     `x-understudy-session-id: ${session.session_id}`,
     ...(session.traceparent ? [`traceparent: ${session.traceparent}`] : []),
@@ -82,7 +83,7 @@ export function registerClaudeCommand(program: Command): void {
   program.command("claude")
     .description("Run Claude Code through Orchestra with persistent Git attribution.")
     .option("--org <id>", "Organization credential")
-    .option("--project <slug>", "Gateway project slug (required for a new session)")
+    .option("--project <slug>", "Optional: project slug, sent with each request and used to find the workload when a name is shared across projects.")
     .option("--workload <name>", "Gateway workload (required for a new session)")
     .option("--environment <environment>", "test or production (required for a new session)")
     .option("--resume <session-id>", "Resume an Orchestra-managed Claude session")
@@ -110,7 +111,7 @@ async function launchClaude(args: string[], opts: Options): Promise<void> {
     }
   } else {
     const auth = resolveOrganizationAuth(opts.org);
-    session = ClaudeSessionSchema.parse({ version: 1, session_id: randomUUID(), traceparent: `00-${randomUUID().replaceAll("-", "")}-${randomBytes(8).toString("hex")}-01`, created_at: new Date().toISOString(), root, repository, branch, base_commit: git("rev-parse", "HEAD"), org: auth.orgId, project: opts.project, workload: opts.workload, environment: opts.environment, gateway_url: auth.gatewayUrl });
+    session = ClaudeSessionSchema.parse({ version: 1, session_id: randomUUID(), traceparent: `00-${randomUUID().replaceAll("-", "")}-${randomBytes(8).toString("hex")}-01`, created_at: new Date().toISOString(), root, repository, branch, base_commit: git("rev-parse", "HEAD"), org: auth.orgId, ...(opts.project ? { project: opts.project } : {}), workload: opts.workload, environment: opts.environment, gateway_url: auth.gatewayUrl });
   }
   const auth = resolveOrganizationAuth(session.org);
   if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since this session was created.");
