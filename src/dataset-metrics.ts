@@ -152,12 +152,19 @@ export function deriveClassMetrics(rows: Obj[], sidecarTasks: Obj[], manifestTas
     const attemptedTotal = perLabel.reduce((a, row) => a + row.attempted_tasks, 0);
     const passedTotal = perLabel.reduce((a, row) => a + row.passed_tasks, 0);
 
-    // Confusion from excerpt-carrying rows (newest rollout per task wins).
+    // Use the highest rollout index with an excerpt. Concurrent runs append
+    // rows in completion order, not rollout order.
     const pairCounts = new Map<string, number>();
     let resolved = 0;
     let unresolved = 0;
     for (const [taskId, taskRows] of byTask) {
-      const excerptRow = [...taskRows].reverse().find((row) => typeof row.final_response_excerpt === "string");
+      let excerptRow: Obj | undefined;
+      for (const row of taskRows) {
+        if (typeof row.final_response_excerpt !== "string") continue;
+        if (!excerptRow || Number(row.rollout ?? 0) >= Number(excerptRow.rollout ?? 0)) {
+          excerptRow = row;
+        }
+      }
       if (!excerptRow) continue;
       const predicted = predictedLabelFrom(String(excerptRow.final_response_excerpt), labels);
       if (predicted === null) { unresolved += 1; continue; }
