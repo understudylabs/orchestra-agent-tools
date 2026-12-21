@@ -99,7 +99,7 @@ export function registerModelsCommand(program: Command): void {
 
   models
     .command("pull [model]")
-    .description("Download verified local model snapshot files from models.understudylabs.com.")
+    .description("Download verified local model snapshot files from models.orchestra.ai.")
     .option("--all", "Pull every verified snapshot model in the CLI catalog.")
     .option("--dest <path>", "Destination dir. With --all, this is the model cache root.", DEFAULT_MODELS_DIR)
     .option("--dry-run", "Print the pull plan without downloading.")
