@@ -5,7 +5,18 @@ export const DEFAULT_GATEWAY_URL = "https://api.orchestra.ai";
 export const LEGACY_GATEWAY_URL = "https://api.understudylabs.com";
 
 export function sameGateway(a: string, b: string): boolean {
-  const canonical = (url: string) => (url === LEGACY_GATEWAY_URL ? DEFAULT_GATEWAY_URL : url);
+  const canonical = (url: string) => {
+    const trimmed = url.replace(/\/+$/, "");
+    return trimmed === LEGACY_GATEWAY_URL ? DEFAULT_GATEWAY_URL : trimmed;
+  };
+  return canonical(a) === canonical(b);
+}
+
+/** Host-only form of `sameGateway`, for checks that compare `URL.host`. */
+export function sameGatewayHost(a: string, b: string): boolean {
+  const legacy = new URL(LEGACY_GATEWAY_URL).host;
+  const current = new URL(DEFAULT_GATEWAY_URL).host;
+  const canonical = (host: string) => (host === legacy ? current : host);
   return canonical(a) === canonical(b);
 }
 
