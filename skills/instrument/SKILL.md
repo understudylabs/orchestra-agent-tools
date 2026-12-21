@@ -89,7 +89,7 @@ process only, and set the SDK base-URL env var inline:
 ANTHROPIC_BASE_URL="$UNDERSTUDY_GATEWAY_URL" orchestra run -- <your app command>
 
 # OpenAI SDK app (OpenAI-shape wants the /v1 suffix)
-OPENAI_BASE_URL="${UNDERSTUDY_GATEWAY_URL:-https://api.understudylabs.com}/v1" \
+OPENAI_BASE_URL="${UNDERSTUDY_GATEWAY_URL:-https://api.orchestra.ai}/v1" \
   orchestra run -- <your app command>
 ```
 

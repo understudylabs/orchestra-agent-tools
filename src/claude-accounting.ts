@@ -8,6 +8,7 @@ import { CallCostResponseSchema, CoverageSchema, TokenCountsSchema } from "./int
 import { ClaudeSessionSchema } from "./commands/claude.js";
 import { exportCapturesByRequestIds } from "./commands/captures.js";
 import { verifySessionCapture } from "./claude-reconciliation.js";
+import { sameGateway } from "./config/defaults.js";
 
 // Customer request-log wire subset; unknown fields never enter the report.
 const SessionRequestSchema = z.object({
@@ -76,7 +77,7 @@ export async function accountClaudeSession(session: Session, captureDirectory?: 
   if (!session.traceparent) throw new Error("This session predates trace attribution. Start a new session for transcript-free accounting; use reconcile for older sessions.");
   const traceId = session.traceparent.split("-")[1]!;
   const project = await resolveProject({ org: session.org, project: session.project });
-  if (project.auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since session launch.");
+  if (!sameGateway(project.auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since session launch.");
   const workload = await resolveWorkload(project, session.workload);
   const inventory = await collectSessionRequests({ org: session.org, projectId: project.projectId, workloadId: workload.id, traceId, environment: session.environment }, async cursor => {
     const params = new URLSearchParams({ request_environment: session.environment, limit: "100", include_rejection_details: "true" });

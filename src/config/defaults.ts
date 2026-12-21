@@ -1,4 +1,13 @@
-export const DEFAULT_GATEWAY_URL = "https://api.understudylabs.com";
+export const DEFAULT_GATEWAY_URL = "https://api.orchestra.ai";
+// The default before api.orchestra.ai. Both hosts serve the same gateway, so
+// credentials and sessions saved with this URL keep working unchanged, and
+// compare as the same gateway as the new default.
+export const LEGACY_GATEWAY_URL = "https://api.understudylabs.com";
+
+export function sameGateway(a: string, b: string): boolean {
+  const canonical = (url: string) => (url === LEGACY_GATEWAY_URL ? DEFAULT_GATEWAY_URL : url);
+  return canonical(a) === canonical(b);
+}
 
 export const CLI_NAME = "orchestra";
 /** Pre-rebrand command name; still installed as an alias of `orchestra`. */

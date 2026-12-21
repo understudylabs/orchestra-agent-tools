@@ -9,6 +9,7 @@ import { readCredentials } from "./config/credentials.js";
 import { ClaudeSessionSchema, claudeEnvironment, repositoryFromRemote } from "./commands/claude.js";
 
 import { configureClaudeShell, removeClaudeShell, validateClaudeShell } from "./claude-terminal.js";
+import { sameGateway } from "./config/defaults.js";
 
 export const BLOCKED_GATEWAY = "http://127.0.0.1:1";
 const Header = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
@@ -48,7 +49,7 @@ export function readNativeState() {
 export function storedNativeCredential(config: ClaudeNativeConfig): string {
   // Persistent setup is bound to a stored org credential, never an ambient shell API key.
   const entry = readCredentials()?.orgs[config.org];
-  if (!entry || entry.gateway_url !== config.gateway_url) throw new Error("Claude credential is missing or its gateway changed. Sign in and run orchestra claude-setup again.");
+  if (!entry || !sameGateway(entry.gateway_url, config.gateway_url)) throw new Error("Claude credential is missing or its gateway changed. Sign in and run orchestra claude-setup again.");
   return entry.api_key;
 }
 
