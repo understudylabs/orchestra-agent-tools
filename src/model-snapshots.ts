@@ -106,7 +106,9 @@ export const DEFAULT_MODELS_DIR =
     : join(globalConfigDir(), "models");
 export const DEFAULT_MODEL_LOG_DIR = join(globalConfigDir(), "agent-tools", "logs");
 
-export const DEFAULT_CATALOG_URL = "https://models.understudylabs.com/catalog";
+// models.understudylabs.com serves the same Worker and must keep serving:
+// installed CLIs use it, and the live catalog may still return session URLs on it.
+export const DEFAULT_CATALOG_URL = "https://models.orchestra.ai/catalog";
 export const CATALOG_SCHEMA_VERSION = "understudy.model_catalog.v1";
 const CATALOG_TIMEOUT_MS = 5000;
 
@@ -116,7 +118,7 @@ const CATALOG_TIMEOUT_MS = 5000;
 // in the public fallback.
 export const VERIFIED_SNAPSHOT_MODELS: Record<string, SnapshotModelInfo> = {
   "gemma-4-e2b-it-qat-mlx-vlm-understudy": {
-    sessionUrl: "https://models.understudylabs.com/session?model=gemma-4-e2b-it-qat-mlx-vlm-understudy&ttl=21600",
+    sessionUrl: "https://models.orchestra.ai/session?model=gemma-4-e2b-it-qat-mlx-vlm-understudy&ttl=21600",
     destName: "gemma-4-e2b-it-qat-mlx-vlm-understudy",
     name: "Gemma 4 E2B IT QAT -> MLX 4-bit (group_size=32), Understudy",
     approxGb: 3.6,
@@ -131,7 +133,7 @@ export const VERIFIED_SNAPSHOT_MODELS: Record<string, SnapshotModelInfo> = {
       "Default onboarding rung. QAT-derived 4-bit at group_size=32. Certified generation, OpenAI-compatible serving, logprobs+top_logprobs, and tool_calls at the prescribed decode.",
   },
   "gemma-4-e4b-it-qat-mlx-vlm-understudy": {
-    sessionUrl: "https://models.understudylabs.com/session?model=gemma-4-e4b-it-qat-mlx-vlm-understudy&ttl=21600",
+    sessionUrl: "https://models.orchestra.ai/session?model=gemma-4-e4b-it-qat-mlx-vlm-understudy&ttl=21600",
     destName: "gemma-4-e4b-it-qat-mlx-vlm-understudy",
     name: "Gemma 4 E4B IT QAT -> MLX 4-bit (group_size=32), Understudy",
     approxGb: 5.6,
@@ -145,7 +147,7 @@ export const VERIFIED_SNAPSHOT_MODELS: Record<string, SnapshotModelInfo> = {
       "First capability climb from the 2B default. Certified on the frozen text, image, tool, cancellation, restart, supervision, and compaction suite.",
   },
   "gemma-4-12b-it-qat-mlx-vlm-understudy": {
-    sessionUrl: "https://models.understudylabs.com/session?model=gemma-4-12b-it-qat-mlx-vlm-understudy&ttl=21600",
+    sessionUrl: "https://models.orchestra.ai/session?model=gemma-4-12b-it-qat-mlx-vlm-understudy&ttl=21600",
     destName: "gemma-4-12b-it-qat-mlx-vlm-understudy",
     name: "Gemma 4 12B IT QAT -> MLX 4-bit (group_size=32), Understudy",
     approxGb: 7.5,
@@ -159,7 +161,7 @@ export const VERIFIED_SNAPSHOT_MODELS: Record<string, SnapshotModelInfo> = {
       "Dense quality rung for high-memory Apple Silicon. Certified on the frozen text, image, tool, cancellation, restart, supervision, and compaction suite.",
   },
   "gemma-4-26b-a4b-it-qat-mlx-vlm-understudy": {
-    sessionUrl: "https://models.understudylabs.com/session?model=gemma-4-26b-a4b-it-qat-mlx-vlm-understudy&ttl=21600",
+    sessionUrl: "https://models.orchestra.ai/session?model=gemma-4-26b-a4b-it-qat-mlx-vlm-understudy&ttl=21600",
     destName: "gemma-4-26b-a4b-it-qat-mlx-vlm-understudy",
     name: "Gemma 4 26B A4B IT QAT -> MLX 4-bit (group_size=32 + 8-bit routers), Understudy",
     approxGb: 16,
@@ -209,7 +211,7 @@ function catalogRowToModelInfo(row: CatalogRow): SnapshotModelInfo | null {
     typeof value === "number" && Number.isFinite(value) ? value : undefined;
   return {
     sessionUrl:
-      str(row.session_url) ?? `https://models.understudylabs.com/session?model=${encodeURIComponent(id)}&ttl=21600`,
+      str(row.session_url) ?? `https://models.orchestra.ai/session?model=${encodeURIComponent(id)}&ttl=21600`,
     destName: id,
     name: str(row.name) ?? id,
     approxGb: num(row.approx_gb) ?? null,
