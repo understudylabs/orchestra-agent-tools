@@ -8,6 +8,7 @@ import { z } from "zod";
 import { globalConfigDir } from "./config/paths.js";
 import { readNativeState } from "./claude-native.js";
 import { ClaudeSessionSchema } from "./commands/claude.js";
+import { sameGateway } from "./config/defaults.js";
 
 const Result = z.object({ is_error: z.literal(false), result: z.string().min(1), session_id: z.string().uuid() });
 
@@ -47,7 +48,7 @@ export async function checkClaudeSetup() {
     const result = Result.parse(JSON.parse(stdout));
     if (result.session_id !== sessionId || result.result.trim() !== "ORCHESTRA_SETUP_OK") throw new Error("Unexpected setup-check response.");
     const session = ClaudeSessionSchema.parse(JSON.parse(readFileSync(join(globalConfigDir(), "claude-sessions", `${sessionId}.json`), "utf8")));
-    if (session.environment !== "test" || session.org !== config.org || session.project !== config.project || session.workload !== config.workload || session.gateway_url !== config.gateway_url) throw new Error("Setup-check attribution did not match the selected scope.");
+    if (session.environment !== "test" || session.org !== config.org || session.project !== config.project || session.workload !== config.workload || !sameGateway(session.gateway_url, config.gateway_url)) throw new Error("Setup-check attribution did not match the selected scope.");
     return { inference: "verified" as const, capture: "not_checked" as const, session_id: sessionId };
   } finally {
     rmSync(cwd, { recursive: true, force: true });

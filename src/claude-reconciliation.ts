@@ -7,6 +7,7 @@ import { resolveProject } from "./internal/projects.js";
 import { resolveWorkload } from "./internal/workloads.js";
 import { exportCapturesByRequestIds } from "./commands/captures.js";
 import { claudeSessionTags, ClaudeSessionSchema } from "./commands/claude.js";
+import { sameGateway } from "./config/defaults.js";
 
 const tokenKeys = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"] as const;
 const UsageSchema = z.object(Object.fromEntries(tokenKeys.map(key => [key, z.number().int().nonnegative()])));
@@ -92,7 +93,7 @@ export function verifySessionCapture(value: unknown, session: Session, requestId
 export async function reconcileClaudeSession(session: Session, transcripts: string[], out: string, format: "stream-json" | "native" = "stream-json") {
   const evidence = format === "native" ? readNativeClaudeEvidence(transcripts, session.session_id) : readClaudeEvidence(transcripts, session.session_id);
   const project = await resolveProject({ org: session.org, project: session.project });
-  if (project.auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since session launch.");
+  if (!sameGateway(project.auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since session launch.");
   const workload = await resolveWorkload(project, session.workload);
   const costs = [];
   const seen = new Set<string>();

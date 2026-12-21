@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const LOCAL_URL = "http://127.0.0.1:8877/v1/chat/completions";
-const GATEWAY_URL = "https://api.understudylabs.com/v1/chat/completions";
+const GATEWAY_URL = "https://api.orchestra.ai/v1/chat/completions";
 const KIND = "plan-quality-v3";
 const TIMEOUT_MS = 30_000;
 const RETRIES = 2;

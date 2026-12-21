@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { canonMask, finalResponseText, refreshOfflineValidation, semanticArgumentsMatch, stampTaskVersions, valueTokensPresent } from "./trace-foundry.js";
 import { CredentialsSchema, readCredentials, type Credentials } from "./config/credentials.js";
 import { readProjectConfig } from "./config/index.js";
+import { DEFAULT_GATEWAY_URL } from "./config/defaults.js";
 import { createHash } from "node:crypto";
 
 type Obj = Record<string, any>;
@@ -495,7 +496,7 @@ export function mergeAuthoredObligations(task: Obj, authored: Obj, model: string
 
 /** Gateway auth: env first, then ~/.understudy/credentials.json. NEVER any other provider. */
 export function resolveGatewayAuth(env: NodeJS.ProcessEnv = process.env, credentialsPath?: string): { baseUrl: string; apiKey: string } {
-  const baseUrl = (env.UNDERSTUDY_GATEWAY_URL ?? "https://api.understudylabs.com").replace(/\/$/, "") + "/v1";
+  const baseUrl = (env.UNDERSTUDY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL).replace(/\/$/, "") + "/v1";
   if (env.UNDERSTUDY_API_KEY) return { baseUrl, apiKey: env.UNDERSTUDY_API_KEY };
   // Same reader/schema as every other command (credentialsPath is a test seam).
   const credentials = credentialsPath === undefined ? readCredentials() : readCredentialsFile(credentialsPath);
@@ -505,10 +506,10 @@ export function resolveGatewayAuth(env: NodeJS.ProcessEnv = process.env, credent
     const orgId = configOrgId ?? (orgIds.length === 1 ? orgIds[0] : undefined);
     const org = orgId ? credentials.orgs[orgId] : undefined;
     const apiKey = org?.api_key ?? credentials.api_key;
-    if (apiKey) return { baseUrl: (org?.gateway_url ?? credentials.gateway_url ?? "https://api.understudylabs.com").replace(/\/$/, "") + "/v1", apiKey };
+    if (apiKey) return { baseUrl: (org?.gateway_url ?? credentials.gateway_url ?? DEFAULT_GATEWAY_URL).replace(/\/$/, "") + "/v1", apiKey };
     if (orgIds.length > 1) throw new Error(`Multiple orgs in credentials (${orgIds.join(", ")}) and no .understudy/config.json selects one. Run \`orchestra login\` in this repo.`);
   }
-  throw new Error("No Orchestra gateway key found. Task authoring only calls the Orchestra gateway (https://api.understudylabs.com/v1); set UNDERSTUDY_API_KEY or run `orchestra login` to write ~/.understudy/credentials.json. Refusing to use any other provider.");
+  throw new Error(`No Orchestra gateway key found. Task authoring only calls the Orchestra gateway (${DEFAULT_GATEWAY_URL}/v1); set UNDERSTUDY_API_KEY or run \`orchestra login\` to write ~/.understudy/credentials.json. Refusing to use any other provider.`);
 }
 
 function readCredentialsFile(path: string): Credentials | null {

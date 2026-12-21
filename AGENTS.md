@@ -113,7 +113,12 @@ These stay as they are; they are contracts, not branding:
   uses that name, so aliasing it would send keys to the wrong service.
 - `x-understudy-*` headers, `understudy.*.v1` schema ids, skill names
   (`understudy`, `use-understudy-gateway`), code identifiers, model catalog ids,
-  `*.understudylabs.com` domains, and "Understudy Desktop".
+  `*.understudylabs.com` domains other than the API host, and "Understudy
+  Desktop".
+- The API host is `api.orchestra.ai`. `api.understudylabs.com` serves the same
+  gateway for existing setups: credentials and sessions saved with it keep
+  working and count as the same gateway (`sameGateway` in
+  `src/config/defaults.ts`).
 - Never create a repo named `understudy-agent-tools`; it would end the redirect
   that old install links depend on.
 

@@ -5,7 +5,7 @@ Full hosted reference at
 [docs.understudylabs.com/reference/control-plane/reporting](https://docs.understudylabs.com/reference/control-plane/reporting).
 
 All endpoints are `GET` requests authenticated with the developer's `sk_*` key
-under `https://api.understudylabs.com/admin/v1/orgs/:org_id/...`.
+under `https://api.orchestra.ai/admin/v1/orgs/:org_id/...`.
 Every response (success or error) carries an `x-understudy-request-id` header —
 quote it when reporting a problem to the Orchestra team.
 
@@ -293,7 +293,7 @@ your own shell:
 
 ```sh
 curl -s -H "Authorization: Bearer $UNDERSTUDY_API_KEY" \
-  "https://api.understudylabs.com/admin/v1/orgs/$ORG_ID/projects/<project-id>/workload-status?window=6h"
+  "https://api.orchestra.ai/admin/v1/orgs/$ORG_ID/projects/<project-id>/workload-status?window=6h"
 ```
 
 ## Legacy endpoints (deprecated)

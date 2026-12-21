@@ -13,6 +13,12 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [Unreleased]
+
+### Changed
+
+- The CLI and skills now default to the API host `https://api.orchestra.ai`. Credentials and Claude or Codex sessions saved with `https://api.understudylabs.com` keep using it, and it counts as the same gateway, so nobody has to sign in or run setup again.
+
 ## [0.11.1] — 2026-12-16
 
 ### Fixed
