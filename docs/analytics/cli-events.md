@@ -33,7 +33,7 @@ after the credential is minted.
 | Event | Purpose | Key properties |
 | --- | --- | --- |
 | `cli_login_started` | Existing user or agent started a CLI login attempt. | `mode`, `signup_intent_id` |
-| `cli_login_completed` | User has a stored Understudy credential. | `mode`, `org_id`, `user_id`, `signup_intent_id` |
+| `cli_login_completed` | User has a stored Orchestra credential. | `mode`, `org_id`, `user_id`, `signup_intent_id` |
 | `cli_login_failed` | Existing user or agent failed a CLI login attempt. | `mode`, `error_kind`, `signup_intent_id` |
 | `cli_activation_status_checked` | User or agent verified local auth state. | `configured`, `signed_in`, `org_id`, `project_slug` |
 | `cli_projects_listed` | User inspected project context. | `org_id`, `result_count` |
@@ -43,11 +43,11 @@ after the credential is minted.
 | `cli_api_keys_listed` | User inspected org API keys. | `org_id`, `result_count` |
 | `cli_api_keys_created` | User minted another org key. | `org_id` |
 | `cli_api_keys_revoked` | User revoked an org key. | `org_id` |
-| `cli_models_listed` | User or agent inspected public Understudy model IDs. | `org_id`, `result_count` |
+| `cli_models_listed` | User or agent inspected public Orchestra model IDs. | `org_id`, `result_count` |
 | `cli_workloads_listed` | User or agent listed project workloads. | `org_id`, `project_slug`, `result_count` |
 | `cli_workloads_created` | User or agent created a project workload. | `org_id`, `project_slug` |
 | `cli_workloads_updated` | User or agent updated workload metadata or capture state. | `org_id`, `project_slug` |
-| `cli_workload_routes_updated` | User or agent routed a workload percentage to an Understudy model. | `org_id`, `result_count` |
+| `cli_workload_routes_updated` | User or agent routed a workload percentage to an Orchestra model. | `org_id`, `result_count` |
 | `cli_workload_routes_cleared` | User or agent cleared a workload model route. | `org_id` |
 | `cli_run_started` | CLI injected credentials into a child process. | `command_kind`, `auth_source`, `org_id`, `project_slug` |
 | `cli_run_completed` | Authenticated work completed successfully. | `command_kind`, `duration_ms`, `exit_code`, `org_id`, `project_slug` |

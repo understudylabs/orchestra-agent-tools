@@ -229,7 +229,7 @@ By default one user-supplied input/output price basis covers both model names
 and must be a conservative upper bound for both deployments. Each call may
 instead resolve a narrower basis, in order: `--reflection-input-usd-per-million`
 /`--reflection-output-usd-per-million` for reflection calls, a repeatable
-`--model-price MODEL=IN,OUT` for the requested model, a price the Understudy
+`--model-price MODEL=IN,OUT` for the requested model, a price the Orchestra
 gateway publishes for a gateway-routed role (`--prices-from-gateway
 auto|off|require`; bridge routes to other providers never take gateway prices),
 then the global basis. The resolved prices are part of the hash-bound config,
@@ -253,7 +253,7 @@ explicit object contains exactly `route_id`, credential-free `base_url`,
 `api_key_env`, `requested_model`, and `executed_model`. `requested_model` must
 equal the corresponding CLI model; `executed_model` is the exact DSPy/LiteLLM
 model identifier passed to that route. Missing role entries retain the
-Understudy Gateway default. The runtime reads credentials only from the named
+Orchestra Gateway default. The runtime reads credentials only from the named
 environment variables, executes each LM against its bound base URL, and records
 requested/executed/DSPy model identities plus URL/host hashes in config,
 admission, spend, export, and terminal receipts. Per-call provider-returned

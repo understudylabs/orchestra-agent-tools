@@ -1,6 +1,6 @@
 # Portable task models
 
-A task-specific classifier ships as a `.zip`, a ZIP container renamed to `.understudy-model`, or an unpacked directory ending in `.understudy-model`. The Understudy Desktop drag-and-drop installer (which extracted, verified, and installed packages under `~/.understudy/models/task-models/`) was retired with the app; see [`desktop-deprecation.md`](desktop-deprecation.md). The bundle format below is unchanged, and the CLI consumes an unpacked bundle directly by path: queue a run with `orchestra runs queue --benchmark <dir> --local-arm <label>=<path>` and run it with `orchestra runs execute --benchmark <dir>`.
+A task-specific classifier ships as a `.zip`, a ZIP container renamed to `.understudy-model`, or an unpacked directory ending in `.understudy-model`. The Orchestra Desktop drag-and-drop installer (which extracted, verified, and installed packages under `~/.understudy/models/task-models/`) was retired with the app; see [`desktop-deprecation.md`](desktop-deprecation.md). The bundle format below is unchanged, and the CLI consumes an unpacked bundle directly by path: queue a run with `orchestra runs queue --benchmark <dir> --local-arm <label>=<path>` and run it with `orchestra runs execute --benchmark <dir>`.
 
 The package contains the small task-specific parts, not another copy of the base model:
 
@@ -20,7 +20,7 @@ example.understudy-model/
 ## Test a model
 
 1. Open **Trained models** and drag in the downloaded `.understudy-model` or `.zip`; no manual extraction is required.
-2. If its base model is not on the Mac yet, leave Understudy open while the resumable download completes.
+2. If its base model is not on the Mac yet, leave Orchestra open while the resumable download completes.
 3. Choose the installed package, enter an example, and run it locally.
 4. For repeatable scoring, import a CSV or JSONL eval. Each row needs an input and expected answer; the expected answer may be either the detailed taxonomy label id or its exact label text.
 

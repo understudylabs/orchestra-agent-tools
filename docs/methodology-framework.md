@@ -1,6 +1,6 @@
 # Methodology Framework
 
-This is the public, OSS-safe Understudy methodology. It turns a local repo into
+This is the public, OSS-safe Orchestra methodology. It turns a local repo into
 decision-grade evidence without exposing customer data or private optimization
 mechanics.
 
@@ -109,7 +109,7 @@ decision aid, not proof that both outputs are good.
 
 The Route Decision Packet is the missing bridge between a Workload Card and an
 evaluation run. It should rank local, existing-key, hosted open-weight,
-frontier, and Understudy routes within the activated workflow envelope.
+frontier, and Orchestra routes within the activated workflow envelope.
 
 Template: [`route-decision-packet-template.md`](route-decision-packet-template.md).
 

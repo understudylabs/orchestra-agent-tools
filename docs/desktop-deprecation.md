@@ -1,6 +1,6 @@
-# Understudy Desktop deprecation
+# Orchestra Desktop deprecation
 
-Understudy Desktop, the macOS app that bundled the local control plane, is
+Orchestra Desktop, the macOS app that bundled the local control plane, is
 deprecated. The CLI (`understudy`) and the agent skills in `skills/` replace it.
 
 ## What was removed

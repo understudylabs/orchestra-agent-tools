@@ -1,6 +1,6 @@
 # Agent Platform Adapters
 
-Understudy should not become separate products for Claude Code, Cursor, Codex,
+Orchestra should not become separate products for Claude Code, Cursor, Codex,
 OpenCode, Hermes Agent, and Devin. The product is the public skill tree in
 `skills/`. Platform adapters only describe how each coding-agent surface
 discovers, installs, reloads, and starts those skills.
@@ -44,13 +44,13 @@ thin adapter manifest or installer path that points back to the same `skills/`
 directories. Forking skill content creates stale safety gates and inconsistent
 onboarding during the sprint.
 
-OpenCode calls JS/TS hook modules "plugins." Understudy's OpenCode surface is
+OpenCode calls JS/TS hook modules "plugins." Orchestra's OpenCode surface is
 not that kind of plugin; it is a native skills/commands adapter. The
-`.opencode/adapter.json` file is only an Understudy version sentinel for
+`.opencode/adapter.json` file is only an Orchestra version sentinel for
 `orchestra doctor` and release checks.
 
 Hermes Agent has its own plugin system (`~/.hermes/plugins/` with `plugin.yaml`
-and Python) and a Skills Hub, but Understudy's Hermes surface uses neither. It
+and Python) and a Skills Hub, but Orchestra's Hermes surface uses neither. It
 registers the shared `skills/` tree in `skills.external_dirs` so Hermes scans the
 same `SKILL.md` files the other adapters expose — no copies, no Python plugin.
 To keep the config entry stable across checkout or package moves, the installer
@@ -58,12 +58,12 @@ registers a durable `~/.understudy/skills` symlink (a path indirection to the on
 shared tree, not a fork) and edits `~/.hermes/config.yaml` idempotently with a
 timestamped backup. Hermes rescans in-session via `/reload-skills`, and local
 `~/.hermes/skills/` entries win on name conflicts. The `.hermes/adapter.json`
-file is only an Understudy version sentinel, like the OpenCode one.
+file is only an Orchestra version sentinel, like the OpenCode one.
 
 Devin is a cloud-based agent: each session boots from a snapshot and reads
 `AGENTS.md` as an injected repository rule. The shared `skills/` tree is
 accessible directly from the cloned repo without additional linking or plugin
 registration. The install surface is `npm install -g` (typically added to the
 Devin environment blueprint for persistence across sessions). The
-`.devin/adapter.json` file is only an Understudy version sentinel, like the
+`.devin/adapter.json` file is only an Orchestra version sentinel, like the
 OpenCode and Hermes ones.

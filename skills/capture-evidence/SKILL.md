@@ -177,7 +177,7 @@ enough provenance for another agent to repeat the step without guessing.
 Inspect the repo first to find where LLM calls happen and the current
 model/provider/harness/eval state, then surface that inventory before building
 anything. The inventory includes evidence that already exists outside the
-repo: the Understudy desktop app exports benchmark comparison packets
+repo: the Orchestra desktop app exports benchmark comparison packets
 (`understudy.fusion_benchmark_comparison.v1`) under `~/.understudy/exports/`,
 each carrying `understudy.eval_result.v1` rows plus a packet-level
 `provenance` block (rows in a sibling JSONL file; verify

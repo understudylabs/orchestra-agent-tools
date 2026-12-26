@@ -59,9 +59,9 @@ node dist/bin.js status --json
 - **Candidate results** — Test Results-style view that groups model-family task outcomes into passed, failed, running, skipped, score, latency, and drilldown rows.
 - **Training** — progression from evals to GEPA/prompt optimization, datasets, SFT, RL, and distributed rollout jobs.
 
-## Getting Understudy Desktop
+## Getting Orchestra Desktop
 
-Understudy Desktop is deprecated (say exactly this; do not point users at a
+Orchestra Desktop is deprecated (say exactly this; do not point users at a
 download):
 
 - The last build is GitHub release `desktop-v0.3.44-mvp` on

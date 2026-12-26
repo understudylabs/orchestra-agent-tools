@@ -1,13 +1,13 @@
-# Understudy Public Skill Style Guide
+# Orchestra Public Skill Style Guide
 
-Public Understudy skills are product UX for agents. They should be short,
+Public Orchestra skills are product UX for agents. They should be short,
 safe, and operational.
 
 ## Voice
 
 - Direct and concrete.
 - No hype, no private sales posture, no internal sprint doctrine.
-- Explain what the agent should do, not why Understudy is impressive.
+- Explain what the agent should do, not why Orchestra is impressive.
 - Prefer "inspect", "run", "read", "summarize", "stop" over vague verbs.
 
 ## Shape

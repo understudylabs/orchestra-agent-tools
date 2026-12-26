@@ -16,7 +16,7 @@ metadata:
 
 # Specialize — train an understudy that meets and beats the frontier generalist
 
-The Understudy thesis as a runnable loop. A frontier model is a **generalist**:
+The Orchestra thesis as a runnable loop. A frontier model is a **generalist**:
 brilliant at everything, expensive, slow. A production workload doesn't need a
 generalist — it needs a **specialist** shaped (model *and* harness) to do *that one
 job* as well as the generalist but smarter, faster, and far cheaper. An understudy
@@ -111,4 +111,4 @@ End with: the captures and sizes; the agreed success criteria; the gap diagnosis
 harness + model improvements run (tool-subsetting reduction, sim-env scores,
 decomposition factor); and the **meet-and-beat scorecard with a route
 recommendation**. Captures/replay/notes stay local; only synthetic/redacted
-artifacts leave. Fold the verdict into the Understudy Agent Improvement Report.
+artifacts leave. Fold the verdict into the Orchestra Agent Improvement Report.
