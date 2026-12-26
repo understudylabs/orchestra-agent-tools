@@ -240,6 +240,32 @@ describe("frontier classification comparison", () => {
     });
   });
 
+  it("reports the mean of the two middle latency samples when the sample count is even", async (t) => {
+    const data = fixture();
+    const base = frontierFetch();
+    const clock = { now: 0 };
+    t.mock.method(performance, "now", () => clock.now);
+    // Request 1 is the quality batch; requests 2 and 3 are the timed latency probes.
+    const advanceMs = [0, 100, 300];
+    let call = 0;
+    const fetchImpl = async (url, init) => {
+      clock.now += advanceMs[call++];
+      return base.fetchImpl(url, init);
+    };
+    const result = await compareClassifierWithFrontier({
+      runManifestPath: data.runManifestPath,
+      confirmRemote: true,
+      confirmSpend: true,
+      budgetUsd: 1,
+      auth: fakeAuth,
+      fetchImpl,
+      concurrency: 1,
+    });
+
+    assert.deepEqual(result.heldout.latency_samples, { requested: 2, completed: 2, failures: [] });
+    assert.equal(result.heldout.latency_ms_p50, 200);
+  });
+
   it("scores a valid predicted category that has no correct answers in the holdout", async () => {
     const data = fixture();
     const manifest = JSON.parse(readFileSync(data.runManifestPath, "utf8"));
