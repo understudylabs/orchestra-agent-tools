@@ -49,7 +49,20 @@ Use it when all of these hold:
 - the local student model sees only task input `x` at deployment time;
 - blind rollouts from the student have meaningful failure rate or high variance;
 - successful trajectories must be learnable, not just correct by shortcut;
+- the task is **deductive** (math, code, tool plans, accounting, retrieval) —
+  where privileged context `c` unlocks a reasoning chain genuinely derivable
+  from `x` alone;
 - the developer wants a rung before hosted RL or broad model climbing.
+
+**Scope gate — when NOT to use Arm P:** Do not use privileged-info
+self-teacher RL when `c` is an **arbitrary hidden secret** (e.g., hidden-word
+games like Wordle, guessing games, or non-deductive lookup secrets) rather than
+a deductive proof or oracle plan. Giving the same-size model `c` on a hidden-secret
+task induces secret leakage in `<think>` and privileged repetition loops that
+degrade blind performance even with `beta=0.0` mean-pool and expanded data
+(measured 4-for-4 negative across cold-start, mid-SFT, and RL checkpoints on
+multi-turn Wordle, 2026-12). For those tasks, use **zero-teacher GEPA → online
+DynamicSampling GRPO** instead.
 
 If the workload is still not understood, route to
 [`understand-workload`](../../understand-workload/SKILL.md). If there is no

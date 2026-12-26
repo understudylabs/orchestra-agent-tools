@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import { writeMeteredDspyGepaStubs } from "./helpers/dspy-gepa-stubs.mjs";
+import { optimizerRuntimeSource } from "../dist/optimize-workload/runtime-source.js";
 
 const cli = ["node", resolve("dist/bin.js")];
 const pythonAvailable = spawnSync("python3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -1205,5 +1206,24 @@ printf '%s\\n' '{"schema_version":"fixture.uv.v1","status":"fixture-ok"}'
       assert.equal(flagValue("--proposer-note"), "terse");
       assert.equal(flagValue("--proposer-max-chars"), "900");
       assert.ok(uvArgs.includes("--evaluate-holdout"));
+    }));
+
+  it("strips leaked <think> and 'Thinking Process:' preambles from thinking-model reflectors", () =>
+    withRepo(({ repo }) => {
+      const runtime = join(repo, "optimizer_runtime.py");
+      writeFileSync(runtime, optimizerRuntimeSource);
+      const out = runtimeScript(
+        runtime,
+        `
+print(json.dumps({
+  "think_block": rt.sanitize_reflection_text("<think>internal chain of thought</think>\\nClassify ticket urgency concisely."),
+  "thinking_preamble": rt.sanitize_reflection_text("Thinking Process:\\n1. Analyze failures\\n2. Draft prompt\\n\\nClassify ticket urgency concisely."),
+  "plain": rt.sanitize_reflection_text("Classify ticket urgency concisely."),
+}))
+`,
+      );
+      assert.equal(out.think_block, "Classify ticket urgency concisely.");
+      assert.equal(out.thinking_preamble, "Classify ticket urgency concisely.");
+      assert.equal(out.plain, "Classify ticket urgency concisely.");
     }));
 });
