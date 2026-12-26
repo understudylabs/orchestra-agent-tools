@@ -206,7 +206,7 @@ through MLX on Apple Silicon (see
 - **Apple Silicon first rung** — Orchestra-verified QAT-derived
   `gemma-4-e2b-it-qat-mlx-vlm-understudy` (`google/gemma-4-E2B-it` QAT weights,
   MLX 4-bit at `group_size=32`), served with `mlx_vlm.server`. Snapshot:
-  `https://models.understudylabs.com/session?model=gemma-4-e2b-it-qat-mlx-vlm-understudy`.
+  `https://models.orchestra.ai/session?model=gemma-4-e2b-it-qat-mlx-vlm-understudy`.
   It is about 3.6 GB on disk, ~3.9 GB peak memory in testing, generated
   locally at about 218 tok/s, and exposes logprobs/top-logprobs through the
   OpenAI-compatible server.
@@ -225,7 +225,7 @@ through MLX on Apple Silicon (see
   are research inputs, not supported desktop downloads. Convert one locally
   only after an eval makes quantization or architecture the named hypothesis.
 - **Delivery shape** — publish the stable
-  `models.understudylabs.com/session?model=...` endpoint. It returns a manifest
+  `models.orchestra.ai/session?model=...` endpoint. It returns a manifest
   with short-lived signed URLs for the actual model files; do not publish the
   expiring per-object URLs directly.
 - **Fallback order** — if `understudy-small` cannot be downloaded, keep the

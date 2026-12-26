@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 import kleur from "kleur";
 
-import { DEFAULT_GATEWAY_URL } from "../config/defaults.js";
+import { DEFAULT_GATEWAY_URL, sameGatewayHost } from "../config/defaults.js";
 import { readCredentials } from "../config/credentials.js";
 import { isJsonMode, runAction } from "../internal/output.js";
 
@@ -87,10 +87,11 @@ export function buildInstrumentCheckReport(opts: InstrumentCheckOpts = {}): Inst
 
   const redirectEnv: RedirectEnvReport[] = REDIRECT_ENV_VARS.map((name) => {
     const value = trimUrl(env[name]);
+    const host = value === null ? null : hostOf(value);
     return {
       name,
       value: value ?? null,
-      points_at_gateway: value !== null && gatewayHost !== null && hostOf(value) === gatewayHost,
+      points_at_gateway: host !== null && gatewayHost !== null && sameGatewayHost(host, gatewayHost),
     };
   });
   const redirectWired = redirectEnv.some((entry) => entry.points_at_gateway);

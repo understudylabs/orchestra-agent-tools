@@ -122,13 +122,13 @@ Point the eval at the same serving path production uses. Endpoint registry
 [[endpoint]]
 endpoint_id = "gateway-incumbent"
 model = "<incumbent model id>"
-url = "https://api.understudylabs.com/v1"
+url = "https://api.orchestra.ai/v1"
 key = "UNDERSTUDY_API_KEY"   # env-var NAME, never the key itself
 
 [[endpoint]]
 endpoint_id = "gateway-candidate"
 model = "<candidate model id>"
-url = "https://api.understudylabs.com/v1"
+url = "https://api.orchestra.ai/v1"
 key = "UNDERSTUDY_API_KEY"
 ```
 
@@ -160,7 +160,7 @@ uv run vf-eval <env-id> -m gateway-candidate -n 20 -r 5 \
 cost) under `./outputs/evals/<env>--<model>/<run-id>/`; `--resume` re-runs only
 missing/errored rollouts. Programmatic equivalent:
 `env.evaluate_sync(client_config=ClientConfig(client_type="openai_chat_completions",
-api_key_var="UNDERSTUDY_API_KEY", api_base_url="https://api.understudylabs.com/v1"))`
+api_key_var="UNDERSTUDY_API_KEY", api_base_url="https://api.orchestra.ai/v1"))`
 — `extra_headers` on `ClientConfig` carries any per-route headers. Multi-workload
 gates: one `prime eval run configs/eval/gate.toml` suite with per-env `[[eval]]`
 blocks beats N ad-hoc invocations.

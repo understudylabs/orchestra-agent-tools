@@ -8,6 +8,7 @@ import { z } from "zod";
 import { globalConfigDir, samePath } from "../config/paths.js";
 import { resolveOrganizationAuth } from "../internal/projects.js";
 import { runAction } from "../internal/output.js";
+import { sameGateway } from "../config/defaults.js";
 
 const HeaderValue = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
 export const ClaudeSessionSchema = z.object({
@@ -114,7 +115,7 @@ async function launchClaude(args: string[], opts: Options): Promise<void> {
     session = ClaudeSessionSchema.parse({ version: 1, session_id: randomUUID(), traceparent: `00-${randomUUID().replaceAll("-", "")}-${randomBytes(8).toString("hex")}-01`, created_at: new Date().toISOString(), root, repository, branch, base_commit: git("rev-parse", "HEAD"), org: auth.orgId, ...(opts.project ? { project: opts.project } : {}), workload: opts.workload, environment: opts.environment, gateway_url: auth.gatewayUrl });
   }
   const auth = resolveOrganizationAuth(session.org);
-  if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since this session was created.");
+  if (!sameGateway(auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since this session was created.");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!opts.resume) writeFileSync(join(dir, `${session.session_id}.json`), JSON.stringify(session, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   process.stderr.write(`Orchestra session ${session.session_id} (${session.repository}, ${session.branch})\n`);

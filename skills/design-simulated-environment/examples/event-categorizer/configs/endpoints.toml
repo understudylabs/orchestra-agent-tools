@@ -6,13 +6,13 @@
 [[endpoint]]
 endpoint_id = "gateway-incumbent"
 model = "gpt-4o"                          # the model id your app sends today
-url = "https://api.understudylabs.com/v1"
+url = "https://api.orchestra.ai/v1"
 key = "UNDERSTUDY_API_KEY"
 
 [[endpoint]]
 endpoint_id = "gateway-candidate"
 model = "gpt-4o"                          # same id — the gateway dial routes it
-url = "https://api.understudylabs.com/v1"
+url = "https://api.orchestra.ai/v1"
 key = "UNDERSTUDY_API_KEY"
 
 [[endpoint]]

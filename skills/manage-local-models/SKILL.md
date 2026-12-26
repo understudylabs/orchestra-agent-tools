@@ -98,7 +98,7 @@ installed, use the headless CLI, which covers everything in this skill.
    orchestra models pull --all
    ```
    The command downloads signed per-file URLs from
-   `models.understudylabs.com`, writes into `~/.understudy/models`, verifies
+   `models.orchestra.ai`, writes into `~/.understudy/models`, verifies
    sizes and hashes when present, and logs progress/ETA to
    `~/.understudy/agent-tools/logs/model-pull-*.log`. For non-Orchestra
    sources, use the native runtime pull (`ollama pull`, `hf download`, LM

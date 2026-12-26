@@ -105,7 +105,7 @@ catalog model, score the objective + latency, and let the route decision fall ou
 ```bash
 # remote side: route a workload to a catalog model, then run the eval via the gateway
 orchestra workloads route --model-id gemma-4-31b-it --traffic-pct 100
-BASE=https://api.understudylabs.com/v1 KEY="$UNDERSTUDY_SK" MODEL=x  node eval.mjs  # remote
+BASE=https://api.orchestra.ai/v1 KEY="$UNDERSTUDY_SK" MODEL=x  node eval.mjs  # remote
 BASE=http://127.0.0.1:8080/v1          KEY=local             MODEL=x node eval.mjs  # local
 ```
 

@@ -8,6 +8,7 @@ import { globalConfigDir, samePath } from "../config/paths.js";
 import { resolveOrganizationAuth } from "../internal/projects.js";
 import { repositoryFromRemote } from "./claude.js";
 import { runAction } from "../internal/output.js";
+import { sameGateway } from "../config/defaults.js";
 
 const Header = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
 export const CodexSessionSchema = z.object({
@@ -84,7 +85,7 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
       ...(opts.project ? { project: opts.project } : {}), workload: opts.workload, environment: opts.environment, model: opts.model, gateway_url: auth.gatewayUrl });
   }
   const auth = resolveOrganizationAuth(session.org);
-  if (auth.gatewayUrl !== session.gateway_url) throw new Error("Gateway changed since this session was created.");
+  if (!sameGateway(auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since this session was created.");
   const config = codexConfig(session);
   const dir = join(sessions, session.session_id), home = join(dir, "home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
