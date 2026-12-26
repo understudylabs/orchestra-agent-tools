@@ -194,6 +194,7 @@ async function withHostedFixture(fn) {
     rawCaptureFailures: 0,
     rawCaptureUnavailableIndexes: new Set(),
     rawCaptureDelayMs: 0,
+    rawCaptureGate: null,
     rawCaptureActive: 0,
     rawCaptureMaxActive: 0,
   };
@@ -591,6 +592,11 @@ async function withHostedFixture(fn) {
       state.rawCaptureActive += 1;
       state.rawCaptureMaxActive = Math.max(state.rawCaptureMaxActive, state.rawCaptureActive);
       try {
+        const captureGate = state.rawCaptureGate;
+        if (captureGate) {
+          state.rawCaptureGate = null;
+          await captureGate.promise;
+        }
         if (state.rawCaptureDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.rawCaptureDelayMs));
         if (state.rawCaptureFailures > 0) {
           state.rawCaptureFailures -= 1;
@@ -4284,20 +4290,26 @@ class ChainOfThought(Predict):
         "--json", "traces", "export", "--project", "rehearsal", "--workload", "classify",
         "--date", "2026-08-29", "--out", outputDir, "--include-payload", "--yes",
       ];
-      state.rawCaptureDelayMs = 400;
+      const captureGate = Promise.withResolvers();
+      state.rawCaptureGate = captureGate;
       const readsBefore = requests.filter((entry) => entry.path === "/raw-workload-capture-0").length;
       const first = runWithEnvAsync(args, env, repo);
-      const deadline = Date.now() + 5_000;
-      while (requests.filter((entry) => entry.path === "/raw-workload-capture-0").length === readsBefore) {
-        if (Date.now() > deadline) throw new Error("first standalone export did not reach capture download");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      let completed;
+      try {
+        const deadline = Date.now() + 5_000;
+        while (requests.filter((entry) => entry.path === "/raw-workload-capture-0").length === readsBefore) {
+          if (Date.now() > deadline) throw new Error("first standalone export did not reach capture download");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
 
-      const second = await runWithEnvAsync(args, env, repo);
-      assert.notEqual(second.status, 0);
-      assert.match(second.stderr, /already owns/);
-      const completed = await first;
-      state.rawCaptureDelayMs = 0;
+        const second = await runWithEnvAsync(args, env, repo);
+        assert.notEqual(second.status, 0);
+        assert.match(second.stderr, /already owns/);
+      } finally {
+        state.rawCaptureGate = null;
+        captureGate.resolve();
+        completed = await first;
+      }
       assert.equal(completed.status, 0, completed.stderr);
       assert.equal(existsSync(join(outputDir, "source", "summary.json")), true);
     });
@@ -4502,25 +4514,32 @@ class ChainOfThought(Predict):
       rmSync(staleLock, { recursive: true, force: true });
 
       const concurrentOutput = join(repo, ".understudy", "evals", "concurrent-builder");
-      state.rawCaptureDelayMs = 400;
+      const captureGate = Promise.withResolvers();
+      state.rawCaptureGate = captureGate;
       const captureReadsBefore = requests.filter((entry) => entry.path === "/raw-workload-capture-0").length;
       const first = runWithEnvAsync([
         "--json", "evals", "build", "--project", "rehearsal", "--workload", "classify",
         "--name", "concurrent-builder", "--out", concurrentOutput, "--yes",
       ], env, repo);
-      const deadline = Date.now() + 5_000;
-      while (requests.filter((entry) => entry.path === "/raw-workload-capture-0").length === captureReadsBefore) {
-        if (Date.now() > deadline) throw new Error("first eval builder did not reach capture download");
-        await new Promise((resolve) => setTimeout(resolve, 10));
+      let completed;
+      try {
+        const deadline = Date.now() + 5_000;
+        while (requests.filter((entry) => entry.path === "/raw-workload-capture-0").length === captureReadsBefore) {
+          if (Date.now() > deadline) throw new Error("first eval builder did not reach capture download");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+
+        const second = await runWithEnvAsync([
+          "--json", "evals", "build", "--project", "rehearsal", "--workload", "classify",
+          "--name", "concurrent-builder", "--out", concurrentOutput, "--yes",
+        ], env, repo);
+        assert.notEqual(second.status, 0);
+        assert.match(second.stderr, /already owns/);
+      } finally {
+        state.rawCaptureGate = null;
+        captureGate.resolve();
+        completed = await first;
       }
-      const second = await runWithEnvAsync([
-        "--json", "evals", "build", "--project", "rehearsal", "--workload", "classify",
-        "--name", "concurrent-builder", "--out", concurrentOutput, "--yes",
-      ], env, repo);
-      assert.notEqual(second.status, 0);
-      assert.match(second.stderr, /already owns/);
-      const completed = await first;
-      state.rawCaptureDelayMs = 0;
       assert.equal(completed.status, 0, completed.stderr);
       assert.equal(existsSync(join(concurrentOutput, "eval-project.json")), true);
     });
