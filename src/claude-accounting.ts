@@ -2,7 +2,7 @@ import { z } from "zod";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { request, UnderstudyApiError } from "./internal/http.js";
-import { resolveProject } from "./internal/projects.js";
+import { resolveOrganizationAuth } from "./internal/projects.js";
 import { resolveWorkload } from "./internal/workloads.js";
 import { CallCostResponseSchema, CoverageSchema, TokenCountsSchema } from "./internal/reporting-contracts.js";
 import { ClaudeSessionSchema } from "./commands/claude.js";
@@ -76,10 +76,12 @@ export async function collectSessionRequests(scope: Scope, pageRequest: (cursor:
 export async function accountClaudeSession(session: Session, captureDirectory?: string) {
   if (!session.traceparent) throw new Error("This session predates trace attribution. Start a new session for transcript-free accounting; use reconcile for older sessions.");
   const traceId = session.traceparent.split("-")[1]!;
-  const project = await resolveProject({ org: session.org, project: session.project });
-  if (!sameGateway(project.auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since session launch.");
-  const workload = await resolveWorkload(project, session.workload);
-  const inventory = await collectSessionRequests({ org: session.org, projectId: project.projectId, workloadId: workload.id, traceId, environment: session.environment }, async cursor => {
+  const auth = resolveOrganizationAuth(session.org);
+  if (!sameGateway(auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since session launch.");
+  // Sessions saved with a project keep resolving inside it, so a name shared
+  // across projects still reaches the workload the session's traffic used.
+  const workload = await resolveWorkload({ auth, project: session.project ? { slug: session.project } : null }, session.workload);
+  const inventory = await collectSessionRequests({ org: session.org, projectId: workload.project_id, workloadId: workload.id, traceId, environment: session.environment }, async cursor => {
     const params = new URLSearchParams({ request_environment: session.environment, limit: "100", include_rejection_details: "true" });
     if (cursor) params.set("cursor", cursor);
     return (await request({ orgId: session.org, url: `/admin/v1/orgs/${encodeURIComponent(session.org)}/request-logs/traces/${traceId}?${params}` }, SessionPageSchema)).data;
@@ -90,7 +92,7 @@ export async function accountClaudeSession(session: Session, captureDirectory?: 
     let pricingStatus = "missing";
     try {
       const cost = (await request({ orgId: session.org, url: `/admin/v1/orgs/${encodeURIComponent(session.org)}/calls/${encodeURIComponent(call.request_id)}/cost` }, CallCostResponseSchema)).data;
-      if (cost.org_id !== session.org || cost.project_id !== project.projectId || cost.workload_id !== workload.id || cost.request_id !== call.request_id) throw new Error("Cost record scope mismatch.");
+      if (cost.org_id !== session.org || cost.project_id !== workload.project_id || cost.workload_id !== workload.id || cost.request_id !== call.request_id) throw new Error("Cost record scope mismatch.");
       pricingStatus = cost.pricing_status;
       if (cost.pricing_status === "priced") {
         if (!Number.isFinite(cost.customer_cost_usd) || cost.customer_cost_usd < 0) throw new Error("Invalid customer cost.");
@@ -106,7 +108,7 @@ export async function accountClaudeSession(session: Session, captureDirectory?: 
   if (captureDirectory && records.length) {
     const expected = records.filter(row => row.capture_state === "expected").map(row => row.request_id);
     if (expected.length) {
-      const batch = await exportCapturesByRequestIds({ requestIds: expected, outputDirectory: captureDirectory, includePayload: true, concurrency: 4, retries: 2, resume: false, orgId: session.org, projectId: project.projectId, workloadId: workload.id });
+      const batch = await exportCapturesByRequestIds({ requestIds: expected, outputDirectory: captureDirectory, includePayload: true, concurrency: 4, retries: 2, resume: false, orgId: session.org, workloadId: workload.id });
       for (const row of records) {
         if (row.capture_state !== "expected") continue;
         if (batch.failed_request_ids.includes(row.request_id)) { row.capture_verification = "missing"; continue; }

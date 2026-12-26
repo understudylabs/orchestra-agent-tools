@@ -3,7 +3,8 @@ import kleur from "kleur";
 
 import { request } from "../internal/http.js";
 import { isJsonMode, runAction } from "../internal/output.js";
-import { resolveOrganizationAuth, resolveProject } from "../internal/projects.js";
+import { resolveOrganizationAuth, resolveProjectRef, resolveWorkloadScope, type WorkloadScope } from "../internal/projects.js";
+import { orgWorkloadsPath, resolveWorkload } from "../internal/workloads.js";
 import {
   CallCostResponseSchema,
   CostBreakdownResponseSchema,
@@ -61,6 +62,14 @@ interface WorkloadStatusOptions extends ProjectOptions {
   window: string;
 }
 
+/** Report on one named or pinned project when there is one, otherwise on the organization. */
+async function reportingBase(scope: WorkloadScope): Promise<string> {
+  const org = `/admin/v1/orgs/${encodeURIComponent(scope.auth.orgId)}`;
+  if (!scope.project) return org;
+  const project = await resolveProjectRef(scope.auth, scope.project);
+  return `${org}/projects/${encodeURIComponent(project.id)}`;
+}
+
 function collect(value: string, previous: string[]): string[] {
   return [...previous, value];
 }
@@ -93,9 +102,9 @@ export function registerReportingCommand(program: Command): void {
 
   reporting
     .command("usage")
-    .description("Show project usage, cache, error, and estimated cost groups.")
-    .option("--project <slug>", "Project slug (default: active project).")
-    .option("--project-id <id>", "Project id.")
+    .description("Show usage, cache, error, and estimated cost groups for the organization or one project.")
+    .option("--project <slug>", "Optional: limit to this project (older setups and shared names).")
+    .option("--project-id <id>", "Optional: limit to this project id (older setups and shared names).")
     .option("--window <duration>", "Usage window up to 30d.", "7d")
     .option(
       "--group-by <dimensions>",
@@ -109,9 +118,9 @@ export function registerReportingCommand(program: Command): void {
 
   reporting
     .command("workload-status")
-    .description("Show declared routing and observed health for each project workload.")
-    .option("--project <slug>", "Project slug (default: active project).")
-    .option("--project-id <id>", "Project id.")
+    .description("Show declared routing and observed health for each workload in the organization or one project.")
+    .option("--project <slug>", "Optional: limit to this project (older setups and shared names).")
+    .option("--project-id <id>", "Optional: limit to this project id (older setups and shared names).")
     .option("--window <duration>", "Health window up to 24h.", "24h")
     .option("--org <id>", "Org id to use.")
     .action(async function (this: Command, opts: WorkloadStatusOptions) {
@@ -128,11 +137,11 @@ export function registerReportingCommand(program: Command): void {
 
   reporting
     .command("cost-breakdown")
-    .description("Show project customer cost by workload and token category.")
-    .option("--project <slug>", "Project slug (default: active project).")
-    .option("--project-id <id>", "Project id.")
+    .description("Show customer cost by token category for one workload, or by workload for one project.")
+    .option("--workload-id <name-or-id>", "Workload name or id (required unless a project is given or pinned).")
     .option("--window <duration>", "Cost window up to 30d.", "7d")
-    .option("--workload-id <id>", "Filter to one workload id.")
+    .option("--project <slug>", "Optional: limit to this project (older setups and shared names).")
+    .option("--project-id <id>", "Optional: limit to this project id (older setups and shared names).")
     .option("--org <id>", "Org id to use.")
     .action(async function (this: Command, opts: CostBreakdownOptions) {
       await runAction(this, () => runCostBreakdown(this, opts));
@@ -197,14 +206,13 @@ async function runSummary(cmd: Command, opts: SummaryOptions): Promise<void> {
 async function runUsage(cmd: Command, opts: UsageOptions): Promise<void> {
   const window = parseDuration(opts.window, "--window", 30 * 1_440);
   const groupBy = parseUsageGroupBy(opts.groupBy);
-  const project = await resolveProject(opts);
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
   const search = new URLSearchParams({ window, group_by: groupBy.join(",") });
   const res = await request(
     {
-      url:
-        `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}` +
-        `/usage-summary?${search.toString()}`,
-      orgId: project.auth.orgId,
+      url: `${await reportingBase(scope)}/usage-summary?${search.toString()}`,
+      orgId: auth.orgId,
     },
     UsageSummaryResponseSchema,
   );
@@ -228,14 +236,13 @@ async function runWorkloadStatus(
   if (window.endsWith("d")) {
     throw new Error("--window for workload status must use minutes or hours, up to 24h.");
   }
-  const project = await resolveProject(opts);
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
   const search = new URLSearchParams({ window });
   const res = await request(
     {
-      url:
-        `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}` +
-        `/workload-status?${search.toString()}`,
-      orgId: project.auth.orgId,
+      url: `${await reportingBase(scope)}/workload-status?${search.toString()}`,
+      orgId: auth.orgId,
     },
     WorkloadStatusResponseSchema,
   );
@@ -276,16 +283,20 @@ async function runCostBreakdown(
   opts: CostBreakdownOptions,
 ): Promise<void> {
   const window = parseDuration(opts.window, "--window", 30 * 1_440);
-  const workloadId = normalizeFilter(opts.workloadId, "--workload-id");
-  const project = await resolveProject(opts);
+  const workloadValue = normalizeFilter(opts.workloadId, "--workload-id");
+  const scope = resolveWorkloadScope(opts);
+  const { auth } = scope;
+  if (!workloadValue && !scope.project) {
+    throw new Error("Pass --workload-id <name-or-id>, or --project <slug> for one project's workloads. For every workload at once, run `orchestra reporting summary --group-by workload`.");
+  }
+  const workload = workloadValue ? await resolveWorkload(scope, workloadValue) : null;
   const search = new URLSearchParams({ window });
-  if (workloadId) search.set("workload_id", workloadId);
   const res = await request(
     {
-      url:
-        `/admin/v1/orgs/${project.auth.orgId}/projects/${encodeURIComponent(project.projectId)}` +
-        `/cost-breakdown?${search.toString()}`,
-      orgId: project.auth.orgId,
+      url: workload
+        ? `${orgWorkloadsPath(auth.orgId, workload.id)}/cost-breakdown?${search.toString()}`
+        : `${await reportingBase(scope)}/cost-breakdown?${search.toString()}`,
+      orgId: auth.orgId,
     },
     CostBreakdownResponseSchema,
   );

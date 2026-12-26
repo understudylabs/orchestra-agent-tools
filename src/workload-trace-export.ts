@@ -37,8 +37,13 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const MAX_PAGE_CAPTURES = 1_000;
 
+/** The project route this export contract was first pinned to; the body and page shapes are shared. */
 export const WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN =
   "/orgs/:org_id/projects/:project_id/workloads/:workload_id/captures/export" as const;
+
+/** The organization route the CLI calls; same request and page contract. */
+export const ORG_WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN =
+  "/orgs/:org_id/workloads/:workload_id/captures/export" as const;
 
 export const WorkloadTraceExportCaptureSchema = z.object({
   request_id: z.string().min(1),
@@ -553,9 +558,8 @@ async function requestHostedPage(
   input: WorkloadTraceExportInput,
   body: WorkloadTraceExportPageRequest,
 ): Promise<WorkloadTraceExportPage> {
-  const route = WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN
+  const route = ORG_WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN
     .replace(":org_id", encodeURIComponent(input.orgId))
-    .replace(":project_id", encodeURIComponent(input.projectId))
     .replace(":workload_id", encodeURIComponent(input.workloadId));
   const response = await request({
     url: `/admin/v1${route}`,

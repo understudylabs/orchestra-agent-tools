@@ -86,7 +86,7 @@ metrics by hand.
 | `window` | `24h` | Lookback window. Accepts `30m`, `1h`, `6h`, up to `24h`. |
 
 ```sh
-orchestra reporting workload-status --project <project> --window 24h --json
+orchestra reporting workload-status --window 24h --json
 ```
 
 ```jsonc
@@ -154,7 +154,7 @@ is why it accepts longer windows than workload-status. Grounding now starts
 at [organization reporting](#organization-reporting); reach for usage-summary
 when you need what the org view lacks: the computed `cache_read_pct` share,
 a per-group `error_rate`, or multi-dimension `group_by` (e.g. `workload,day`)
-within one project.
+within the organization.
 
 | Param | Default | Details |
 |---|---|---|
@@ -162,7 +162,7 @@ within one project.
 | `group_by` | — | Comma-separated subset of the server-side allowlist: `workload`, `model`, `day`. |
 
 ```sh
-orchestra reporting usage --project <project> --window 7d --group-by workload,day --json
+orchestra reporting usage --window 7d --group-by workload,day --json
 ```
 
 ```jsonc
@@ -214,15 +214,15 @@ cost or margin. An event not yet covered by pricing returns
 that into zero. The response's `coverage.known_gaps` explains incomplete
 category or source data.
 
-For a project-wide rollup by workload and token category:
+For one workload's cost by token category (pass its name or id):
 
 ```sh
-orchestra reporting cost-breakdown --project <project> --window 7d --json
+orchestra reporting cost-breakdown --workload-id <workload> --window 7d --json
 ```
 
 The output separates `requests` from `priced_requests` and preserves
-`coverage.data_completeness` plus `coverage.known_gaps`. A workload filter is
-available as `--workload-id <id>`.
+`coverage.data_completeness` plus `coverage.known_gaps`. For every workload at
+once, use `orchestra reporting summary --group-by workload`.
 
 Organization reporting does not carry a coverage block. Treat its cost ranking
 as directional until a project cost breakdown confirms the applicable pricing
@@ -254,7 +254,7 @@ scrubbing contract of the reporting surface.
 GET /admin/v1/orgs/:org_id/projects/:project_id/captures?limit=25&cursor=...
 ```
 
-Recent capture **metadata** for a project — the way to collect concrete
+Recent capture **metadata** for a workload — the way to collect concrete
 request ids to hand the Orchestra team when `example_request_ids` is empty
 or you need more. Each item is listing metadata only: `key`, `size`,
 `uploaded`, `request_id`, `workos_org_id`, `workos_api_key_id`. `limit`
@@ -262,7 +262,7 @@ defaults to 25 (max 100); `truncated: true` comes with an opaque R2 `cursor`
 to pass back verbatim for the next page.
 
 ```sh
-orchestra captures list --project <project> --limit 25 --json
+orchestra captures list --workload <workload> --limit 25 --json
 ```
 
 Capture **content** (request/response bodies) is not readable with an `sk_*`
@@ -293,7 +293,7 @@ your own shell:
 
 ```sh
 curl -s -H "Authorization: Bearer $UNDERSTUDY_API_KEY" \
-  "https://api.orchestra.ai/admin/v1/orgs/$ORG_ID/projects/<project-id>/workload-status?window=6h"
+  "https://api.orchestra.ai/admin/v1/orgs/$ORG_ID/workload-status?window=6h"
 ```
 
 ## Legacy endpoints (deprecated)

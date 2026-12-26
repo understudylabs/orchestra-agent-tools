@@ -45,14 +45,14 @@ Use `node dist/bin.js` in place of `understudy` below when necessary.
 
 ## Explicit trace flow
 
-1. Resolve the project from repo config or an explicit `--project` /
-   `--project-id`. Resolve `--workload` only when the developer supplied or
-   requested that narrower scope.
+1. Traces resolve across the organization. Pass `--workload` (and
+   `--project` when its name is shared across projects) only when the
+   developer supplied or requested that narrower scope. A repository pinned
+   to a project limits the export to that project.
 2. For redacted metadata, run:
 
    ```sh
    orchestra traces export <trace-id> \
-     --project <project> \
      --out .understudy/traces/<trace-id>
    ```
 
@@ -60,7 +60,6 @@ Use `node dist/bin.js` in place of `understudy` below when necessary.
 
    ```sh
    orchestra traces export <trace-id> \
-     --project <project> \
      --out .understudy/traces/<trace-id> \
      --include-payload --yes
    ```
@@ -92,11 +91,11 @@ Use `node dist/bin.js` in place of `understudy` below when necessary.
 
 ## Workload day flow
 
-Resolve one exact organization/project/workload. With authorization for full
+Resolve one exact organization and workload. With authorization for full
 payloads, export a completed UTC calendar day:
 
 ```sh
-orchestra traces export --org <org-id> --project-id <project-id> \
+orchestra traces export --org <org-id> \
   --workload <name-or-id> --date <YYYY-MM-DD> \
   --out .understudy/traces/<run> --include-payload --yes
 ```
@@ -111,9 +110,9 @@ review flow linked above rather than hand-merging independent day exports.
 ## Failure Handling
 
 - `404` for one trace: report that the trace is absent from the authorized
-  project/workload or that the platform trace lookup has not deployed. Do not
+  organization or workload, or that the platform trace lookup has not deployed. Do not
   scan capture history as a fallback.
-- `401`/`403`: stop and route auth/project readiness to
+- `401`/`403`: stop and route auth/key readiness to
   [`../use-understudy-gateway/SKILL.md`](../use-understudy-gateway/SKILL.md).
 - A non-empty `failed-request-ids.txt`: report a partial export and rerun the
   same command; do not claim the trace is complete.
@@ -122,6 +121,6 @@ review flow linked above rather than hand-merging independent day exports.
 
 ## Output Standard
 
-End with the trace ID, project/workload scope, redacted or full mode, request
+End with the trace ID, organization/workload scope, redacted or full mode, request
 count, complete/partial status, private output directory, and one next action:
 open the local viewer, retry failures, or route to `ingest-traces`.

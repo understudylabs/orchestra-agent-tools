@@ -204,7 +204,6 @@ For a named hosted workload, prefer:
 
 ```sh
 orchestra evals build \
-  --project <project> \
   --workload <workload> \
   --name <eval-name> \
   --out .understudy/evals/<eval-dir> \

@@ -184,7 +184,7 @@ single-output optimization does not need a tool environment.
 
    ```sh
    orchestra models list --json
-   orchestra workloads route <workload-id> --project-id <project-id> \
+   orchestra workloads route <workload-id> \
      --model-id glm-5.1 --traffic-pct 100
    orchestra run -- <harness command>
    ```

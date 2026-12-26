@@ -47,7 +47,8 @@ export type OrganizationReportingResponse = z.infer<
 >;
 
 export const UsageSummaryResponseSchema = z.object({
-  project_id: z.string(),
+  // Organization-wide responses have no project.
+  project_id: z.string().optional(),
   window: z.string(),
   window_start: z.string(),
   window_end: z.string(),
@@ -145,7 +146,8 @@ export const CostBreakdownResponseSchema = z.object({
 }).passthrough();
 
 export const WorkloadStatusResponseSchema = z.object({
-  project_id: z.string(),
+  // Organization-wide responses have no project.
+  project_id: z.string().optional(),
   window: z.string(),
   window_start: z.string(),
   window_end: z.string(),

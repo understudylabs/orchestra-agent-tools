@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { request } from "./internal/http.js";
 import { CallCostResponseSchema } from "./internal/reporting-contracts.js";
-import { resolveProject } from "./internal/projects.js";
+import { resolveOrganizationAuth } from "./internal/projects.js";
 import { resolveWorkload } from "./internal/workloads.js";
 import { exportCapturesByRequestIds } from "./commands/captures.js";
 import { claudeSessionTags, ClaudeSessionSchema } from "./commands/claude.js";
@@ -92,16 +92,18 @@ export function verifySessionCapture(value: unknown, session: Session, requestId
 
 export async function reconcileClaudeSession(session: Session, transcripts: string[], out: string, format: "stream-json" | "native" = "stream-json") {
   const evidence = format === "native" ? readNativeClaudeEvidence(transcripts, session.session_id) : readClaudeEvidence(transcripts, session.session_id);
-  const project = await resolveProject({ org: session.org, project: session.project });
-  if (!sameGateway(project.auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since session launch.");
-  const workload = await resolveWorkload(project, session.workload);
+  const auth = resolveOrganizationAuth(session.org);
+  if (!sameGateway(auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since session launch.");
+  // Sessions saved with a project keep resolving inside it, so a name shared
+  // across projects still reaches the workload the session's traffic used.
+  const workload = await resolveWorkload({ auth, project: session.project ? { slug: session.project } : null }, session.workload);
   const costs = [];
   const seen = new Set<string>();
   const usage = emptyUsage();
   for (const id of evidence.messageIds) {
     const res = await request({ url: `/admin/v1/orgs/${encodeURIComponent(session.org)}/calls/${encodeURIComponent(id)}/cost`, orgId: session.org }, CallCostResponseSchema);
     const cost = res.data;
-    if (cost.org_id !== session.org || cost.project_id !== project.projectId || cost.workload_id !== workload.id) throw new Error("Cost record scope mismatch.");
+    if (cost.org_id !== session.org || cost.project_id !== workload.project_id || cost.workload_id !== workload.id) throw new Error("Cost record scope mismatch.");
     if (seen.has(cost.request_id)) throw new Error("Multiple message IDs resolved to one request; refusing ambiguous attribution.");
     seen.add(cost.request_id);
     if (cost.pricing_status !== "priced" || cost.coverage.data_completeness !== 1 || cost.coverage.known_gaps.length) throw new Error("Pricing is incomplete; retry after gateway pricing catches up.");
@@ -112,7 +114,7 @@ export async function reconcileClaudeSession(session: Session, transcripts: stri
   for (const key of tokenKeys) {
     if (usage[key] !== evidence.usage[key]) throw new Error(`Gateway and transcript usage differ for ${key}; reconciliation is incomplete.`);
   }
-  const batch = await exportCapturesByRequestIds({ requestIds: [...seen], outputDirectory: out, includePayload: true, concurrency: 4, retries: 2, resume: false, orgId: session.org, projectId: project.projectId, workloadId: workload.id });
+  const batch = await exportCapturesByRequestIds({ requestIds: [...seen], outputDirectory: out, includePayload: true, concurrency: 4, retries: 2, resume: false, orgId: session.org, workloadId: workload.id });
   if (!batch.ok) throw new Error("Capture export is incomplete.");
   for (const id of seen) {
     let capture;

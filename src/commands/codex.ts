@@ -13,7 +13,8 @@ import { sameGateway } from "../config/defaults.js";
 const Header = z.string().min(1).max(256).regex(/^[\x20-\x7e]+$/);
 export const CodexSessionSchema = z.object({
   version: z.literal(1), session_id: z.string().uuid(), root: z.string(),
-  org: Header, project: Header, workload: Header, environment: z.enum(["test", "production"]),
+  // Present when the session was started with a project (older setups or a name shared across projects); it is then sent as a header.
+  org: Header, project: Header.optional(), workload: Header, environment: z.enum(["test", "production"]),
   repository: Header.optional(), branch: Header.optional(), base_commit: Header.optional(),
   model: Header, gateway_url: z.string().url(),
 });
@@ -30,7 +31,7 @@ function codexSettings(session: Session): [string, string][] {
   const url = new URL(session.gateway_url);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw new Error("Codex requires an HTTPS gateway without URL credentials, query or fragment.");
   const base = session.gateway_url.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
-  const headers = { "x-understudy-project": session.project, "x-understudy-workload": session.workload,
+  const headers = { ...(session.project ? { "x-understudy-project": session.project } : {}), "x-understudy-workload": session.workload,
     "x-understudy-environment": session.environment, "x-understudy-session-id": session.session_id,
     "x-understudy-tags": JSON.stringify({ harness: "codex", run_id: session.session_id, repository: session.repository, branch: session.branch, base_commit: session.base_commit }) };
   return Object.entries({
@@ -81,7 +82,7 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
   } else {
     const auth = resolveOrganizationAuth(opts.org);
     session = CodexSessionSchema.parse({ version: 1, session_id: randomUUID(), root, ...attribution(), org: auth.orgId,
-      project: opts.project, workload: opts.workload, environment: opts.environment, model: opts.model, gateway_url: auth.gatewayUrl });
+      ...(opts.project ? { project: opts.project } : {}), workload: opts.workload, environment: opts.environment, model: opts.model, gateway_url: auth.gatewayUrl });
   }
   const auth = resolveOrganizationAuth(session.org);
   if (!sameGateway(auth.gatewayUrl, session.gateway_url)) throw new Error("Gateway changed since this session was created.");
@@ -105,7 +106,7 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
 export function registerCodexCommand(program: Command) {
   program.command("codex").description("Run an isolated Codex session through Orchestra's native Responses gateway.")
     .option("--org <id>", "Organization credential")
-    .option("--project <slug>", "Gateway project (required for new sessions)")
+    .option("--project <slug>", "Optional: project slug, sent with each request and used to find the workload when a name is shared across projects.")
     .option("--workload <name>", "Gateway workload (required for new sessions)")
     .option("--environment <environment>", "test or production (required for new sessions)")
     .option("--model <id>", "Native OpenAI model (required for new sessions)")

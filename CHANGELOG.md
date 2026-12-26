@@ -13,6 +13,31 @@ agent.
 The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 uses semantic-ish versioning (minor = new skill or new capability, patch = fixes).
 
+## [Unreleased]
+
+### Removed
+
+- `orchestra evals create`, `orchestra evals cohort create` and `orchestra evals cohort export`. The hosted cohort service they called has been retired, so they could only fail. Use `orchestra evals build` to download a workload day for a local eval. `orchestra evals catalog` and `orchestra evals publish` are unchanged.
+
+### Changed
+
+- Workload commands no longer need a project. `workloads`, `routes`, `captures`, `traces export`, `evals build`, `evals catalog`, `evals publish` and `reporting` call organization routes. A workload name resolves the way the gateway resolves it: first in the organization's default project (including old names kept after a rename), then to the one workload with that name.
+- A project is still honored when you name one with `--project` or `--project-id`, or when `.understudy/config.json` pins one. The workload is then looked up inside that project, and reports cover that project.
+- Commands that change a workload (`routes set`, `clear`, `rollback` and `promote`, `workloads route` and `workloads update`) act on the workload id. They refuse a bare name that another workload also uses and ask for the id or `--project`.
+- `orchestra claude-setup` and Claude Desktop setup pick or create a workload in your organization instead of creating a coding project for each person. A setup saves only the workload name when that name reaches the chosen workload. Otherwise it keeps the workload's project and sends it with each request. Saved setups that name a project keep working.
+- `orchestra claude` and `orchestra codex` start without `--project`. When given, `--project` is sent with each request and used for session accounting, and sessions saved with a project are accounted inside that project.
+- `orchestra captures list` needs `--workload`, or a named or pinned project. `captures get` and `captures export` without `--workload` find the workload that served each request, or read through the named or pinned project.
+- `orchestra traces export` downloads only calls that have a stored capture. Calls that ran with capture off are listed under `not_captured` in `trace.json` and counted in `calls_not_captured`, and no longer count as failures.
+- `orchestra reporting cost-breakdown` needs `--workload-id <name-or-id>` unless a project is named or pinned. `reporting usage` and `workload-status` cover the organization unless a project is named or pinned.
+- `orchestra workloads list --json` adds `org_id`. `project_id` and `project_slug` are null when the list covers the organization.
+- `orchestra gateway probe` sends `--project` whenever it is given, and the supervision tiebreaker sends the project of its confirmed route.
+- `orchestra doctor --hosted` checks a project only when one is named or pinned. `orchestra login --api-key` no longer requires `--project`, and a sign-in that names no project leaves the repository config alone.
+- `orchestra traces review-rollout` lists workloads through the organization route. Both sides of a review still have to be in the spec's project.
+
+### Deprecated
+
+- `orchestra projects`. Workloads now belong to your organization. The commands still work and print a one-line notice on stderr, except in `--json` mode.
+
 ## [0.11.2] — 2026-12-21
 
 ### Changed

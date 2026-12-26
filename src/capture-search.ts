@@ -1,7 +1,7 @@
 import { request } from "./internal/http.js";
 import { parseBillingWindow } from "./internal/reporting-contracts.js";
 import {
-  WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN,
+  ORG_WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN,
   WorkloadTraceExportPageRequestSchema,
   WorkloadTraceExportPageSchema,
   type WorkloadTraceExportCapture,
@@ -72,9 +72,8 @@ export async function searchWorkloadCaptures(input: CaptureSearchInput): Promise
     to: new Date(indexStart + DAY_MS).toISOString(),
   };
   const requestPage = input.requestPage ?? (async (body: WorkloadTraceExportPageRequest) => {
-    const route = WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN
+    const route = ORG_WORKLOAD_CAPTURE_EXPORT_ROUTE_PATTERN
       .replace(":org_id", encodeURIComponent(input.orgId))
-      .replace(":project_id", encodeURIComponent(input.projectId))
       .replace(":workload_id", encodeURIComponent(input.workloadId));
     const response = await request({
       url: `/admin/v1${route}`,

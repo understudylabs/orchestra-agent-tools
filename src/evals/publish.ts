@@ -650,7 +650,6 @@ export async function publishEvalRelease(
     method: "POST",
     url:
       `/admin/v1/orgs/${encodeURIComponent(prepared.publication.org_id)}` +
-      `/projects/${encodeURIComponent(prepared.publication.project_id)}` +
       `/workloads/${encodeURIComponent(prepared.publication.workload_id)}/eval-releases`,
     orgId: prepared.publication.org_id,
     rawBody: form,
