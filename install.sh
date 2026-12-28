@@ -970,6 +970,15 @@ remove_previous_global_package() {
   global_root="$(npm root -g)"
   global_prefix="$(npm prefix -g)"
 
+  # `understudy` is the command this package installs; npm would replace
+  # whatever is at that path. Anything there that is not a link to this
+  # package's executable is someone else's, so nothing is changed.
+  if { [ -e "$global_prefix/bin/understudy" ] || [ -L "$global_prefix/bin/understudy" ]; } &&
+    ! links_to_agent_tools_executable "$global_prefix/bin/understudy" "$global_root"; then
+    fail_line "$global_prefix/bin/understudy is not a command from this package, and installing would replace it. Nothing was changed. Move it somewhere else, then rerun this installer."
+    exit 1
+  fi
+
   # Earlier releases also installed the command as `orchestra`. npm
   # removes a command name listed by the old release even when another
   # program owns it now, so an `orchestra` command that is not ours is
@@ -1036,6 +1045,25 @@ remove_previous_global_package() {
       fi
     done
   done
+}
+
+# A ~/.local/bin/orchestra link left by an earlier install can come first
+# on PATH and keep starting agent-tools under the old name. It is not
+# removed; the person is told how. A link that leads nowhere is skipped.
+warn_local_orchestra_link() {
+  local link="$HOME/.local/bin/orchestra"
+  [ -L "$link" ] || return 0
+  # shellcheck disable=SC2086 # LEGACY_PACKAGE_NAMES is a space-separated list.
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const [link, ...names] = process.argv.slice(1);
+    const target = fs.realpathSync(link);
+    if (path.basename(target) !== "bin.js" || path.basename(path.dirname(target)) !== "dist") process.exit(1);
+    const pkg = path.dirname(path.dirname(target));
+    const name = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8")).name;
+    process.exit(names.includes(name) && fs.realpathSync(path.join(pkg, "dist", "bin.js")) === target ? 0 : 1);
+  ' "$link" "$PACKAGE_NAME" $LEGACY_PACKAGE_NAMES 2>/dev/null || return 0
+  warn "$link still starts agent-tools under the old name \`orchestra\`, and it can come before other \`orchestra\` commands on your PATH. To remove it: rm \"$link\""
 }
 
 # Said once per run, after the CLI is installed, and only when the
@@ -2418,6 +2446,7 @@ if [ "$HUMAN_RUN" = "1" ] && [ -z "$ONLY_STEP" ] && [ "$START_STEP" = "1" ] && [
     log "EXEC understudy init ${INIT_ARGS[*]:-}"
     export UNDERSTUDY_LAB="$LAB" ORCHESTRA_INIT_FROM_INSTALLER=1
     terminal="$(terminal_device)"
+    warn_local_orchestra_link
     exec "$ORCHESTRA_BIN" init ${INIT_ARGS[@]+"${INIT_ARGS[@]}"} <"$terminal" >"$terminal" 2>&1
   fi
   warn "This CLI has no guided setup; continuing with the installer's own steps."
@@ -2597,6 +2626,7 @@ if [ "$QUIET_RUN" = "1" ]; then
   say "${D}Full install log: $LOG_FILE${R}"
 fi
 
+warn_local_orchestra_link
 INSTALL_EXIT="$(adapter_exit_code)"
 if [ "$INSTALL_EXIT" != "0" ]; then
   fail_line "Installer finished, but adapter installation was incomplete; exiting with status $INSTALL_EXIT."

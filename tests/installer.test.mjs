@@ -1028,6 +1028,43 @@ describe("install.sh", () => {
     assert.ok(result.stdout.includes(kept[0]), result.stdout);
   });
 
+  it("stops before the uninstall when understudy in npm's bin folder is a user's own file", () => {
+    const release = earlierRelease();
+    rmSync(join(release.prefixBin, "understudy"));
+    const script = "#!/bin/sh\n# runs @orchestraai/agent-tools/dist/bin.js\necho mine\n";
+    writeFileSync(join(release.prefixBin, "understudy"), script, { mode: 0o755 });
+    const result = release.run();
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stdout.includes(`fail: ${join(release.prefixBin, "understudy")}`), result.stdout);
+    assert.match(result.stdout, /Move it/);
+    assert.doesNotMatch(readFileSync(release.calls, "utf8"), /npm uninstall/);
+    assert.equal(readFileSync(join(release.prefixBin, "understudy"), "utf8"), script);
+    assert.equal(existsSync(release.install), true);
+  });
+
+  it("stops before the uninstall when understudy in npm's bin folder links to another program", () => {
+    const release = earlierRelease();
+    rmSync(join(release.prefixBin, "understudy"));
+    const target = "../lib/node_modules/orchestra-agent-tools-wrapper/@orchestraai/agent-tools/dist/bin.js";
+    mkdirSync(join(release.npmRoot, "orchestra-agent-tools-wrapper", "@orchestraai", "agent-tools", "dist"), { recursive: true });
+    writeFileSync(join(release.npmRoot, "orchestra-agent-tools-wrapper", "@orchestraai", "agent-tools", "dist", "bin.js"), "");
+    symlinkSync(target, join(release.prefixBin, "understudy"));
+    const result = release.run();
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stdout.includes(join(release.prefixBin, "understudy")), result.stdout);
+    assert.doesNotMatch(readFileSync(release.calls, "utf8"), /npm uninstall/);
+    assert.equal(readlinkSync(join(release.prefixBin, "understudy")), target);
+    assert.equal(existsSync(release.install), true);
+  });
+
+  it("updates over an understudy link to this package's executable", () => {
+    const release = earlierRelease();
+    const result = release.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(readFileSync(release.calls, "utf8"), /npm uninstall -g @orchestraai\/agent-tools/);
+    assert.equal(existsSync(release.install), false);
+  });
+
   it("keeps another program's orchestra command when npm removes it with an earlier release", () => {
     const fn = removePreviousGlobalPackageSource();
     const npmRoot = join(root, "prefix", "lib", "node_modules");
@@ -1601,6 +1638,46 @@ describe("install.sh", () => {
     assert.equal(kept.length, 1);
     assert.equal(readFileSync(kept[0], "utf8"), "#!/bin/sh\necho mine\n");
     assert.ok(result.stdout.includes(kept[0]), result.stdout);
+  });
+
+  it("stops without a source build when understudy in npm's bin folder is a user's own file", () => {
+    mkdirSync(join(root, "home"), { recursive: true });
+    const prefix = join(root, "prefix");
+    mkdirSync(join(prefix, "bin"), { recursive: true });
+    writeFileSync(join(prefix, "bin", "understudy"), "#!/bin/sh\necho mine\n", { mode: 0o755 });
+    const stubs = flowStubs({ npmView: oneCommandRelease, installedBin: { understudy: "dist/bin.js" } });
+    const result = runFlow(["--non-interactive", "--only-step", "1"], stubs);
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.ok(result.stdout.includes(join(prefix, "bin", "understudy")), result.stdout);
+    assert.doesNotMatch(readFileSync(stubs.calls, "utf8"), /npm uninstall|npm install -g|git clone/);
+    assert.equal(readFileSync(join(prefix, "bin", "understudy"), "utf8"), "#!/bin/sh\necho mine\n");
+  });
+
+  it("warns about a ~/.local/bin/orchestra link that still starts agent-tools, and leaves it", () => {
+    for (const kind of ["agent-tools", "dangling", "other"]) {
+      rmSync(root, { recursive: true, force: true });
+      const home = join(root, "home");
+      const localBin = join(home, ".local", "bin");
+      mkdirSync(localBin, { recursive: true });
+      // An agent-tools package in another npm folder, not the one this run installs into.
+      const otherPackage = join(root, "other-prefix", "lib", "node_modules", "@orchestraai", "agent-tools");
+      mkdirSync(join(otherPackage, "dist"), { recursive: true });
+      writeFileSync(join(otherPackage, "package.json"), '{"name":"@orchestraai/agent-tools"}');
+      writeFileSync(join(otherPackage, "dist", "bin.js"), "");
+      const otherProgram = join(root, "other-cli", "dist", "bin.js");
+      mkdirSync(dirname(otherProgram), { recursive: true });
+      writeFileSync(join(root, "other-cli", "package.json"), '{"name":"other-cli"}');
+      writeFileSync(otherProgram, "");
+      const target = { "agent-tools": join(otherPackage, "dist", "bin.js"), dangling: join(root, "gone", "@orchestraai", "agent-tools", "dist", "bin.js"), other: otherProgram }[kind];
+      symlinkSync(target, join(localBin, "orchestra"));
+      const stubs = flowStubs({ npmView: oneCommandRelease, installedBin: { understudy: "dist/bin.js" } });
+      const result = runFlow(["--non-interactive", "--only-step", "1"], { ...stubs, path: `${localBin}:${stubs.path}` });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.equal(readlinkSync(join(localBin, "orchestra")), target);
+      const warned = result.stdout.includes(`${join(localBin, "orchestra")} still starts agent-tools`);
+      assert.equal(warned, kind === "agent-tools", `${kind}:\n${result.stdout}`);
+      if (warned) assert.ok(result.stdout.includes(`rm "${join(localBin, "orchestra")}"`), result.stdout);
+    }
   });
 
   it("says the command is now understudy only when the installed release has that one command", () => {
