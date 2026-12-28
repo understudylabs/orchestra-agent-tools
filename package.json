@@ -1,6 +1,6 @@
 {
   "name": "@orchestraai/agent-tools",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "description": "Orchestra agent tools: the understudy CLI and coding-agent skill library.",
   "repository": {
     "type": "git",
