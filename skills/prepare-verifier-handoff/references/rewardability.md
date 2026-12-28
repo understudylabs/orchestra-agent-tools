@@ -45,6 +45,8 @@ naive version is wrong:
 
 State: groups inspected, mean group size, constant-group fraction, reward range / distinct values
 (flag if it looks binary), integrity (parse rate), and the verdict (`ready` / `not-ready` /
-`inconclusive`) with the reason. If not `ready`, the fix is a denser reward, an easier task slice, or a
-cheaper intervention (output-control → A/B → GEPA → distillation) — then re-measure. Do **not** route to
-an RL handoff until `ready`.
+`inconclusive`) with the reason. If not `ready`, the fix is a denser reward, an easier task slice,
+**online dynamic sampling** (dropping zero-variance groups on the fly over a wider train pool —
+which eliminates the need for expensive offline hard-example mining once a policy is already strong),
+or a cheaper intervention (output-control → A/B → GEPA with reasoning-length penalty → distillation) —
+then re-measure. Do **not** route to an RL handoff until `ready`.

@@ -293,7 +293,17 @@ minibatch. The adapter adds ways to keep going and ways to stop.
    `instructions_changed`. If it is `false` after a full budget, suspect the
    reflection step (JSON truncation, a reflector that cannot return JSON) before
    suspecting the task.
-4. **Mind the metric.** Exact match is case-sensitive, and a casing-only gain
+4. **Sanitize thinking-model reflectors.** When `--reflection-model` is a
+   thinking/reasoning model (e.g. `gemini-4-neon`, DeepSeek-R1, Qwen3 thinking),
+   `<think>...</think>` blocks or `"Thinking Process:"` preambles can leak into
+   raw candidate text if not stripped — degrading student accuracy by 15+ points.
+   The runtime's `sanitize_reflection_text()` strips leaked thinking blocks
+   automatically; still inspect `best-so-far.json` before promoting.
+5. **Penalize reasoning bloat in multi-turn GEPA.** On multi-turn or
+   token-capped tasks, include a reasoning-length penalty in the metric feedback
+   so GEPA evolves concise strategies that do not exhaust the per-turn token
+   budget before emitting an action.
+6. **Mind the metric.** Exact match is case-sensitive, and a casing-only gain
    looks exactly like a skill gain. In the Facility Support urgency task
    (66 train / 66 dev / 68 holdout, `deepseek-v4.1-flash-1017` student,
    `gpt-6-sol` reflector, 1,620 metric calls) the holdout under `--match-mode

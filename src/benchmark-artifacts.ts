@@ -451,7 +451,7 @@ export function readReviewPolicy(benchmarkDir: string): ReviewPolicy {
 export const EXPERIMENT_STATUSES = ["draft", "training", "evaluating", "concluded", "abandoned"] as const;
 export type ExperimentStatus = (typeof EXPERIMENT_STATUSES)[number];
 
-export const EXPERIMENT_METHODS = ["sft", "lora", "distill", "rl", "prompt_only", "none"] as const;
+export const EXPERIMENT_METHODS = ["sft", "lora", "distill", "rl", "graft", "prompt_only", "none"] as const;
 export type ExperimentMethod = (typeof EXPERIMENT_METHODS)[number];
 
 export const EXPERIMENT_DECISIONS = ["promote", "shadow", "collect", "stop"] as const;
@@ -529,6 +529,10 @@ export type Experiment = {
   };
   /** What the training produced (absent until it exists). */
   produced_artifact?: { kind: string; ref: string; sha256: string };
+  /** Optional parent experiment_id this run initialized from (multi-stage lineage). */
+  parent_experiment_id?: string;
+  /** Optional cumulative USD spent across this experiment and its ancestors. */
+  cumulative_cost_usd?: number;
   /** The frozen-incumbent baseline run this experiment is judged against. */
   baseline_run_id?: string;
   /** understudy.run_request.v1 run_ids that evaluated the produced artifact. */
@@ -598,6 +602,18 @@ export function validateExperiment(row: unknown): string[] {
       errors.push("produced_artifact must be {kind, ref, sha256} non-empty strings when present");
     }
   }
+  if (
+    r.parent_experiment_id !== undefined &&
+    (!isNonEmptyString(r.parent_experiment_id) || !/^[A-Za-z0-9_.-]+$/.test(r.parent_experiment_id as string))
+  ) {
+    errors.push("parent_experiment_id must be a non-empty id matching [A-Za-z0-9_.-]+ when present");
+  }
+  if (
+    r.cumulative_cost_usd !== undefined &&
+    (typeof r.cumulative_cost_usd !== "number" || !Number.isFinite(r.cumulative_cost_usd) || r.cumulative_cost_usd < 0)
+  ) {
+    errors.push("cumulative_cost_usd must be a non-negative finite number when present");
+  }
   if (r.baseline_run_id !== undefined && !isNonEmptyString(r.baseline_run_id)) {
     errors.push("baseline_run_id must be a non-empty string when present");
   }
@@ -641,6 +657,8 @@ export type ExperimentInput = {
     approvals?: ExperimentApproval[];
   };
   produced_artifact?: Experiment["produced_artifact"];
+  parent_experiment_id?: string;
+  cumulative_cost_usd?: number;
   baseline_run_id?: string;
   eval_run_ids?: string[];
   verdict?: Experiment["verdict"];
@@ -678,6 +696,8 @@ export function makeExperiment(input: ExperimentInput): Experiment {
       approvals: input.training?.approvals ?? [],
     },
     ...(input.produced_artifact !== undefined ? { produced_artifact: input.produced_artifact } : {}),
+    ...(input.parent_experiment_id !== undefined ? { parent_experiment_id: input.parent_experiment_id } : {}),
+    ...(input.cumulative_cost_usd !== undefined ? { cumulative_cost_usd: input.cumulative_cost_usd } : {}),
     ...(input.baseline_run_id !== undefined ? { baseline_run_id: input.baseline_run_id } : {}),
     eval_run_ids: input.eval_run_ids ?? [],
     ...(input.verdict !== undefined ? { verdict: input.verdict } : {}),
