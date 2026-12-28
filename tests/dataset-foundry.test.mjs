@@ -241,6 +241,23 @@ test("per-class metrics: accuracy, pass@k over rollouts, and confusion from resp
   assert.equal(pairs["food→food"], 2); // t1 (rollout 0; anomalous rollout 1 excluded), t2 (newest = rollout 1)
 });
 
+test("per-class confusion is stable when rollouts finish out of order", () => {
+  const tasks = ["food", "transport"].map((label, index) => ({
+    task_id: `t${index}`,
+    outcome_contract: { required: [{ type: "response_obligation", kind: "contains_category", expected: label }] },
+  }));
+  const row = (rollout, score, label) => ({
+    task_id: "t0", model: "candidate", status: "ok", rollout, score,
+    final_response_excerpt: JSON.stringify({ label }),
+  });
+  const first = row(0, 0, "transport");
+  const newest = row(1, 1, "food");
+  const ordered = deriveClassMetrics([first, newest], tasks);
+  const outOfOrder = deriveClassMetrics([newest, first], tasks);
+  assert.deepEqual(ordered.arms[0].confusion.pairs, [{ gold: "food", predicted: "food", count: 1 }]);
+  assert.deepEqual(outOfOrder, ordered);
+});
+
 test("predictedLabelFrom: JSON key, fenced JSON, unique token containment, honest null", () => {
   const labels = ["Customers tip too little or not at all", "I can't find items in the store"];
   assert.equal(predictedLabelFrom('{"label": "I can\'t find items in the store"}', labels), "I can't find items in the store");
