@@ -10,7 +10,7 @@ metadata:
 
 # Orchestra Train CLI & MCP
 
-Use `understudy train` (or `understudy train`) to run cloud evaluations, GEPA prompt optimization, training launches, and audit checks on Orchestra Train with full per-user attribution.
+Use `understudy train` to run cloud evaluations, GEPA prompt optimization, training launches, and audit checks on Orchestra Train with full per-user attribution.
 
 ## Resolve CLI
 

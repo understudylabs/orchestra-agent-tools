@@ -945,21 +945,48 @@ owned_by_agent_tools() {
   fi
 }
 
+# True only when $1 is a link that resolves to the executable of an
+# agent-tools package under the global root $2. Regular files, and links
+# anywhere else, are never ours, whatever their text or path contains.
+links_to_agent_tools_executable() {
+  [ -L "$1" ] || return 1
+  # shellcheck disable=SC2086 # LEGACY_PACKAGE_NAMES is a space-separated list.
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const canonical = p => {
+      p = path.resolve(p);
+      const rest = [];
+      while (!fs.existsSync(p) && path.dirname(p) !== p) { rest.unshift(path.basename(p)); p = path.dirname(p); }
+      return path.join(fs.realpathSync(p), ...rest);
+    };
+    const [link, root, ...names] = process.argv.slice(1);
+    const target = canonical(path.resolve(path.dirname(link), fs.readlinkSync(link)));
+    process.exit(names.some(name => canonical(path.join(root, name, "dist", "bin.js")) === target) ? 0 : 1);
+  ' "$1" "$2" "$PACKAGE_NAME" $LEGACY_PACKAGE_NAMES 2>/dev/null
+}
+
 remove_previous_global_package() {
-  local global_root global_prefix package_name package_path bin_path bin_name other_orchestra other_backup
+  local global_root global_prefix package_name package_path bin_path bin_name other_orchestra other_backup orchestra_is_ours
   global_root="$(npm root -g)"
   global_prefix="$(npm prefix -g)"
 
   # Earlier releases also installed the command as `orchestra`. npm
   # removes a command name listed by the old release even when another
-  # package owns it now, so an `orchestra` command that is not ours is
-  # kept aside during the uninstall and put back if npm removed it.
+  # program owns it now, so an `orchestra` command that is not ours is
+  # copied aside before the uninstall and put back if npm removed it.
+  # Without a copy nothing is uninstalled.
   other_orchestra="$global_prefix/bin/orchestra"
   other_backup=""
-  if { [ -e "$other_orchestra" ] || [ -L "$other_orchestra" ]; } && ! owned_by_agent_tools "$other_orchestra"; then
-    private_mkdir "$STATE_DIR"
-    other_backup="$(mktemp -d "$STATE_DIR/other-orchestra.XXXXXX")"
-    cp -pP "$other_orchestra" "$other_backup/orchestra"
+  orchestra_is_ours=0
+  if links_to_agent_tools_executable "$other_orchestra" "$global_root"; then
+    orchestra_is_ours=1
+  elif [ -e "$other_orchestra" ] || [ -L "$other_orchestra" ]; then
+    if ! { private_mkdir "$STATE_DIR" && other_backup="$(mktemp -d "$STATE_DIR/other-orchestra.XXXXXX")" &&
+      cp -pP "$other_orchestra" "$other_backup/orchestra"; }; then
+      [ -z "$other_backup" ] || rm -rf "$other_backup"
+      fail_line "Could not copy $other_orchestra, which belongs to another program, so the previous Orchestra install was left in place. Nothing was changed."
+      exit 1
+    fi
   fi
 
   # shellcheck disable=SC2086 # LEGACY_PACKAGE_NAMES is a space-separated list.
@@ -976,23 +1003,30 @@ remove_previous_global_package() {
   rmdir "$global_root/@understudylabs" 2>/dev/null || true
   if [ -n "$other_backup" ]; then
     if [ ! -e "$other_orchestra" ] && [ ! -L "$other_orchestra" ]; then
-      mv "$other_backup/orchestra" "$other_orchestra"
+      if ! mv "$other_backup/orchestra" "$other_orchestra" 2>/dev/null; then
+        fail_line "Could not put back $other_orchestra, which belongs to another program. A copy is at $other_backup/orchestra; move it back to $other_orchestra, then rerun this installer."
+        exit 1
+      fi
       log "Restored the orchestra command of another program at $other_orchestra"
     fi
     rm -rf "$other_backup"
   fi
 
   # The package installs `understudy`. Earlier releases also installed
-  # `orchestra`; only a copy of that one that points into agent-tools is
-  # removed, never another program's `orchestra`.
+  # `orchestra`; it is removed only when it is a link to this package's
+  # executable, never another program's `orchestra`.
   for bin_name in understudy orchestra; do
     for bin_path in "$global_prefix/bin/$bin_name" "$HOME/.local/bin/$bin_name"; do
       [ -e "$bin_path" ] || [ -L "$bin_path" ] || continue
-      if [ -L "$bin_path" ] && owned_by_agent_tools "$bin_path"; then
+      if [ "$bin_name" = "orchestra" ]; then
+        if [ "$orchestra_is_ours" = "1" ] && [ "$bin_path" = "$other_orchestra" ] && [ -L "$bin_path" ]; then
+          say "Removing stale Orchestra command at $bin_path"
+          rm -f "$bin_path"
+        fi
+        continue
+      elif [ -L "$bin_path" ] && owned_by_agent_tools "$bin_path"; then
         say "Removing stale Orchestra command at $bin_path"
         rm -f "$bin_path"
-      elif [ "$bin_name" = "orchestra" ]; then
-        continue
       elif [ -f "$bin_path" ] && [ "$bin_path" != "$global_prefix/bin/$bin_name" ]; then
         # Not created by npm or this installer: a user's own wrapper stays.
         warn "Leaving existing $bin_path in place; if its directory precedes $global_prefix/bin in PATH it will shadow the newly installed $bin_name command."
@@ -1004,8 +1038,12 @@ remove_previous_global_package() {
   done
 }
 
-# Said once per run, after the CLI is installed.
+# Said once per run, after the CLI is installed, and only when the
+# installed release has the single command `understudy`.
 say_command_name() {
+  local manifest
+  manifest="$(npm root -g 2>/dev/null)/$PACKAGE_NAME/package.json"
+  node -e 'const bin = require(process.argv[1]).bin || {}; process.exit(JSON.stringify(Object.keys(bin)) === "[\"understudy\"]" ? 0 : 1)' "$manifest" 2>/dev/null || return 0
   QUIET_DETAIL=0 say "The command is now \`understudy\`. The name \`orchestra\` belongs to the Orchestra CLI (@orchestraai/cli); use \`understudy <command>\` in your own scripts."
 }
 

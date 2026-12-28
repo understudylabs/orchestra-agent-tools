@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -16,11 +16,11 @@ function shellFunction(script, name) {
 function removePreviousGlobalPackageSource() {
   const script = readFileSync("install.sh", "utf8");
   const names = script.match(/^PACKAGE_NAME=.*\n(?:#.*\n)*LEGACY_PACKAGE_NAMES=.*$/m)[0];
-  return [names, ...["private_mkdir", "owned_by_agent_tools", "remove_previous_global_package"].map(name => shellFunction(script, name))].join("\n");
+  return [names, ...["private_mkdir", "owned_by_agent_tools", "links_to_agent_tools_executable", "remove_previous_global_package"].map(name => shellFunction(script, name))].join("\n");
 }
 
 function removePreviousGlobalPackageHarness(source, stateDir) {
-  return `say() { printf '%s\\n' "$*"; }\nwarn() { printf 'warn: %s\\n' "$*"; }\nlog() { :; }\nSTATE_DIR=${JSON.stringify(stateDir)}\n${source}\nremove_previous_global_package\n`;
+  return `say() { printf '%s\\n' "$*"; }\nwarn() { printf 'warn: %s\\n' "$*"; }\nfail_line() { printf 'fail: %s\\n' "$*"; }\nlog() { :; }\nSTATE_DIR=${JSON.stringify(stateDir)}\n${source}\nremove_previous_global_package\n`;
 }
 
 describe("install.sh", () => {
@@ -944,6 +944,90 @@ describe("install.sh", () => {
     assert.doesNotMatch(result.stdout, /warn: .*orchestra/);
   });
 
+  // An earlier release installed in a throwaway prefix. Like npm, the stub
+  // uninstall removes every command name that release listed, wherever the
+  // link points and whatever the file is.
+  function earlierRelease({ lockBinAfterUninstall = false } = {}) {
+    const npmRoot = join(root, "prefix", "lib", "node_modules");
+    const prefixBin = join(root, "prefix", "bin");
+    const install = join(npmRoot, "@orchestraai", "agent-tools");
+    const home = join(root, "home");
+    const bin = join(root, "bin");
+    const calls = join(root, "calls.txt");
+    mkdirSync(join(install, "dist"), { recursive: true });
+    writeFileSync(join(install, "dist", "bin.js"), "");
+    mkdirSync(prefixBin, { recursive: true });
+    mkdirSync(home, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    symlinkSync("../lib/node_modules/@orchestraai/agent-tools/dist/bin.js", join(prefixBin, "understudy"));
+    const lock = lockBinAfterUninstall ? `chmod 555 "${prefixBin}"` : ":";
+    writeFileSync(
+      join(bin, "npm"),
+      `#!/usr/bin/env bash\nprintf 'npm %s\\n' "$*" >> "${calls}"\ncase "$*" in\n  "root -g") printf '%s\\n' "${npmRoot}" ;;\n  "prefix -g") printf '%s\\n' "${join(root, "prefix")}" ;;\n  "uninstall -g @orchestraai/agent-tools") rm -rf "${install}" "${join(prefixBin, "orchestra")}" "${join(prefixBin, "understudy")}"; ${lock} ;;\nesac\nexit 0\n`,
+    );
+    chmodSync(join(bin, "npm"), 0o755);
+    const run = () => spawnSync("bash", ["-c", removePreviousGlobalPackageHarness(removePreviousGlobalPackageSource(), join(root, "state"))], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    });
+    return { npmRoot, prefixBin, install, home, calls, run };
+  }
+
+  it("keeps a user's own orchestra script even when it names this package", () => {
+    const release = earlierRelease();
+    const script = "#!/bin/sh\n# wraps @orchestraai/agent-tools\nexec node ~/lib/node_modules/@orchestraai/agent-tools/dist/bin.js \"$@\"\n";
+    writeFileSync(join(release.prefixBin, "orchestra"), script, { mode: 0o755 });
+    const result = release.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(readFileSync(join(release.prefixBin, "orchestra"), "utf8"), script);
+    assert.equal(statSync(join(release.prefixBin, "orchestra")).mode & 0o777, 0o755);
+    assert.equal(existsSync(release.install), false);
+  });
+
+  it("keeps a link to another program whose path contains this package's name", () => {
+    const release = earlierRelease();
+    const target = "../lib/node_modules/orchestra-agent-tools-wrapper/@orchestraai/agent-tools/bin.js";
+    mkdirSync(join(release.npmRoot, "orchestra-agent-tools-wrapper", "@orchestraai", "agent-tools"), { recursive: true });
+    writeFileSync(join(release.npmRoot, "orchestra-agent-tools-wrapper", "@orchestraai", "agent-tools", "bin.js"), "");
+    symlinkSync(target, join(release.prefixBin, "orchestra"));
+    const result = release.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(readlinkSync(join(release.prefixBin, "orchestra")), target);
+  });
+
+  it("removes an orchestra link only when it resolves to this package's executable", () => {
+    const release = earlierRelease();
+    symlinkSync("../lib/node_modules/@orchestraai/agent-tools/dist/bin.js", join(release.prefixBin, "orchestra"));
+    const result = release.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.throws(() => lstatSync(join(release.prefixBin, "orchestra")), { code: "ENOENT" });
+    assert.deepEqual(existsSync(join(root, "state")) ? readdirSync(join(root, "state")) : [], []);
+  });
+
+  it("stops before the uninstall when another orchestra command cannot be copied", () => {
+    const release = earlierRelease();
+    writeFileSync(join(release.prefixBin, "orchestra"), "#!/bin/sh\necho mine\n", { mode: 0o000 });
+    const result = release.run();
+    chmodSync(join(release.prefixBin, "orchestra"), 0o644);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /fail: .*orchestra/);
+    assert.doesNotMatch(readFileSync(release.calls, "utf8"), /npm uninstall/);
+    assert.equal(readFileSync(join(release.prefixBin, "orchestra"), "utf8"), "#!/bin/sh\necho mine\n");
+    assert.equal(existsSync(release.install), true);
+  });
+
+  it("keeps the copy and says where it is when another orchestra command cannot be put back", () => {
+    const release = earlierRelease({ lockBinAfterUninstall: true });
+    writeFileSync(join(release.prefixBin, "orchestra"), "#!/bin/sh\necho mine\n", { mode: 0o755 });
+    const result = release.run();
+    chmodSync(release.prefixBin, 0o755);
+    assert.notEqual(result.status, 0);
+    const kept = readdirSync(join(root, "state")).map(dir => join(root, "state", dir, "orchestra"));
+    assert.equal(kept.length, 1);
+    assert.equal(readFileSync(kept[0], "utf8"), "#!/bin/sh\necho mine\n");
+    assert.ok(result.stdout.includes(kept[0]), result.stdout);
+  });
+
   it("keeps another program's orchestra command when npm removes it with an earlier release", () => {
     const fn = removePreviousGlobalPackageSource();
     const npmRoot = join(root, "prefix", "lib", "node_modules");
@@ -1426,7 +1510,7 @@ describe("install.sh", () => {
   // Stubs for the commands the new install flow shells out to. The PATH holds
   // only these stubs and node, so a real npm, git, uv, or brew on the machine
   // can never be reached.
-  function flowStubs({ npmView = {}, packFails = false, uname = ["Darwin", "arm64"], uv = true } = {}) {
+  function flowStubs({ npmView = {}, packFails = false, uname = ["Darwin", "arm64"], uv = true, uninstall = ":", installedBin } = {}) {
     const bin = join(root, "bin");
     const nodeBin = join(root, "node-bin");
     const calls = join(root, "calls.txt");
@@ -1438,7 +1522,7 @@ describe("install.sh", () => {
       .map(([args, out]) => `  "view ${args}") printf '%s\\n' '${out}' ;;\n`)
       .join("");
     const stubs = {
-      npm: `#!/bin/bash\nprintf 'npm %s\\n' "$*" >> "${calls}"\ncase "$*" in\n  "root -g") printf '%s\\n' "${join(prefix, "lib", "node_modules")}" ;;\n  "prefix -g") printf '%s\\n' "${prefix}" ;;\n${views}  pack*) ${packFails ? 'exit 1' : 'printf tarball > "$5/orchestraai-agent-tools-0.7.0.tgz"'} ;;\n  view*) exit 1 ;;\nesac\nexit 0\n`,
+      npm: `#!/bin/bash\nprintf 'npm %s\\n' "$*" >> "${calls}"\ncase "$*" in\n  "root -g") printf '%s\\n' "${join(prefix, "lib", "node_modules")}" ;;\n  "prefix -g") printf '%s\\n' "${prefix}" ;;\n${views}  pack*) ${packFails ? 'exit 1' : 'printf tarball > "$5/orchestraai-agent-tools-0.7.0.tgz"'} ;;\n  view*) exit 1 ;;\n  "uninstall -g @orchestraai/agent-tools") ${uninstall} ;;\n  "install -g --ignore-scripts "*) ${installedBin ? `mkdir -p "${join(prefix, "lib", "node_modules", "@orchestraai", "agent-tools")}" && printf '%s' '${JSON.stringify({ name: "@orchestraai/agent-tools", bin: installedBin })}' > "${join(prefix, "lib", "node_modules", "@orchestraai", "agent-tools", "package.json")}"` : ":"} ;;\nesac\nexit 0\n`,
       git: `#!/bin/bash\nprintf 'git %s\\n' "$*" >> "${calls}"\nexit 1\n`,
       understudy: `#!/bin/bash\nprintf 'understudy %s\\n' "$*" >> "${calls}"\nexit 0\n`,
       uname: `#!/bin/bash\ncase "$1" in\n  -s) echo ${uname[0]} ;;\n  -m) echo ${uname[1]} ;;\n  *) /usr/bin/uname "$@" ;;\nesac\n`,
@@ -1472,6 +1556,67 @@ describe("install.sh", () => {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     }
   }
+
+  const oneCommandRelease = {
+    "@orchestraai/agent-tools@latest version": "0.7.0",
+    "@orchestraai/agent-tools@0.7.0 deprecated": "",
+    "@orchestraai/agent-tools@0.7.0 bin --json": '{"understudy":"dist/bin.js"}',
+  };
+
+  // An earlier release in the prefix, plus another program's orchestra file.
+  function earlierReleaseWithOtherOrchestra(mode) {
+    const prefix = join(root, "prefix");
+    const install = join(prefix, "lib", "node_modules", "@orchestraai", "agent-tools");
+    mkdirSync(join(install, "dist"), { recursive: true });
+    writeFileSync(join(install, "dist", "bin.js"), "");
+    mkdirSync(join(prefix, "bin"), { recursive: true });
+    writeFileSync(join(prefix, "bin", "orchestra"), "#!/bin/sh\necho mine\n", { mode });
+    return { prefix, install };
+  }
+
+  it("stops without a source build when another orchestra command cannot be copied", () => {
+    mkdirSync(join(root, "home"), { recursive: true });
+    const { prefix } = earlierReleaseWithOtherOrchestra(0o000);
+    const stubs = flowStubs({ npmView: oneCommandRelease, uninstall: `rm -f "${join(prefix, "bin", "orchestra")}"` });
+    const result = runFlow(["--non-interactive", "--only-step", "1"], stubs);
+    chmodSync(join(prefix, "bin", "orchestra"), 0o644);
+    assert.notEqual(result.status, 0, result.stdout);
+    const callsText = readFileSync(stubs.calls, "utf8");
+    assert.doesNotMatch(callsText, /npm uninstall|npm install -g|git clone/);
+    assert.equal(readFileSync(join(prefix, "bin", "orchestra"), "utf8"), "#!/bin/sh\necho mine\n");
+  });
+
+  it("stops without a source build when another orchestra command cannot be put back", () => {
+    mkdirSync(join(root, "home"), { recursive: true });
+    const { prefix } = earlierReleaseWithOtherOrchestra(0o755);
+    const stubs = flowStubs({ npmView: oneCommandRelease, uninstall: `rm -f "${join(prefix, "bin", "orchestra")}"; chmod 555 "${join(prefix, "bin")}"` });
+    const result = runFlow(["--non-interactive", "--only-step", "1"], stubs);
+    chmodSync(join(prefix, "bin"), 0o755);
+    assert.notEqual(result.status, 0, result.stdout);
+    const callsText = readFileSync(stubs.calls, "utf8");
+    assert.match(callsText, /npm uninstall -g @orchestraai\/agent-tools/);
+    assert.doesNotMatch(callsText, /npm install -g|git clone/);
+    const state = join(root, "lab", "install-state");
+    const kept = readdirSync(state).filter(name => name.startsWith("other-orchestra.")).map(dir => join(state, dir, "orchestra"));
+    assert.equal(kept.length, 1);
+    assert.equal(readFileSync(kept[0], "utf8"), "#!/bin/sh\necho mine\n");
+    assert.ok(result.stdout.includes(kept[0]), result.stdout);
+  });
+
+  it("says the command is now understudy only when the installed release has that one command", () => {
+    for (const [installedBin, expected] of [
+      [{ understudy: "dist/bin.js" }, true],
+      [{ orchestra: "dist/bin.js", understudy: "dist/bin.js" }, false],
+    ]) {
+      rmSync(root, { recursive: true, force: true });
+      mkdirSync(join(root, "home"), { recursive: true });
+      const stubs = flowStubs({ npmView: oneCommandRelease, installedBin });
+      const result = runFlow(["--non-interactive", "--only-step", "1"], stubs);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.equal(/The command is now `understudy`/.test(result.stdout), expected, JSON.stringify(installedBin));
+      assert.ok((result.stdout.match(/The command is now/g) ?? []).length <= 1);
+    }
+  });
 
   it("installs the published npm release by default, without cloning", () => {
     mkdirSync(join(root, "home"), { recursive: true });
