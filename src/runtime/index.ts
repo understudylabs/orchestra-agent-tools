@@ -30,7 +30,7 @@ export function requireUnderstudyEnv(): UnderstudyEnv {
     throw new Error(
       [
         "No Orchestra config found.",
-        "Run `orchestra login` in your project root to create .understudy/config.json.",
+        "Run `understudy login` in your project root to create .understudy/config.json.",
       ].join(" "),
     );
   }
@@ -40,7 +40,7 @@ export function requireUnderstudyEnv(): UnderstudyEnv {
     throw new Error(
       [
         "No Orchestra credentials found.",
-        "Run `orchestra login` to create ~/.understudy/credentials.json.",
+        "Run `understudy login` to create ~/.understudy/credentials.json.",
       ].join(" "),
     );
   }
@@ -50,7 +50,7 @@ export function requireUnderstudyEnv(): UnderstudyEnv {
     throw new Error(
       [
         `No credentials for org_id=${config.org_id} in ~/.understudy/credentials.json.`,
-        "Run `orchestra login` to sign in to this org.",
+        "Run `understudy login` to sign in to this org.",
       ].join(" "),
     );
   }

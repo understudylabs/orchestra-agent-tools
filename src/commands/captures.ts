@@ -170,7 +170,7 @@ async function runList(cmd: Command, opts: ListOpts): Promise<void> {
   const limit = parseLimit(opts.limit);
   const { auth, workload, projectId } = await resolveCaptureContext(opts);
   if (!workload && !projectId) {
-    throw new Error("Captures are listed per workload. Pass --workload <name-or-id>; run `orchestra workloads list` to see them.");
+    throw new Error("Captures are listed per workload. Pass --workload <name-or-id>; run `understudy workloads list` to see them.");
   }
   const params = new URLSearchParams({ limit: String(limit) });
   if (opts.cursor) params.set("cursor", opts.cursor);
@@ -232,7 +232,7 @@ async function runTimeSearch(cmd: Command, opts: ListOpts): Promise<void> {
   for (const capture of result.captures) {
     process.stdout.write(`${capture.request_id.padEnd(width)}  ${capture.captured_at}\n`);
   }
-  process.stdout.write("Inspect candidates with orchestra captures get <request-id> with the same --workload.\n");
+  process.stdout.write("Inspect candidates with understudy captures get <request-id> with the same --workload.\n");
 }
 
 async function runGet(cmd: Command, requestId: string, opts: CaptureOpts): Promise<void> {

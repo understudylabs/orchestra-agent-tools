@@ -75,7 +75,7 @@ export function registerWorkloadsCommand(program: Command): void {
 
   addProjectOptions(workloads.command("route <workload>")
     .description("Set or clear an Orchestra model traffic route for a workload.")
-    .option("--model-id <id>", "Public Orchestra model id from `orchestra models list`.")
+    .option("--model-id <id>", "Public Orchestra model id from `understudy models list`.")
     .option("--traffic-pct <0-100>", "Percent of traffic to send to the selected Orchestra model.", "10")
     .option("--clear", "Clear the Orchestra model route and return to passthrough/frontier."))
     .action(async function (this: Command, workload: string, opts: RouteOpts) {
@@ -149,7 +149,7 @@ async function runCreate(cmd: Command, name: string | undefined, opts: CreateOpt
   }
   process.stdout.write(`${kleur.green("✓")} Created workload ${kleur.bold(res.data.name)} (${res.data.id})\n`);
   process.stdout.write(`capture: ${res.data.capture_enabled ? "on" : "off"}\n`);
-  process.stdout.write(`next: orchestra gateway probe --provider anthropic${project?.slug ? ` --project ${project.slug}` : ""} --workload ${res.data.name}\n`);
+  process.stdout.write(`next: understudy gateway probe --provider anthropic${project?.slug ? ` --project ${project.slug}` : ""} --workload ${res.data.name}\n`);
 }
 
 async function runShow(cmd: Command, workloadValue: string, opts: WorkloadOpts): Promise<void> {
@@ -236,7 +236,7 @@ function validateWorkloadName(name: string): void {
 
 function printWorkloadTable(workloads: Workload[]): void {
   if (workloads.length === 0) {
-    process.stdout.write(`${kleur.gray("No workloads in this organization.")} Run ${kleur.cyan("orchestra workloads create <name>")} to create one.\n`);
+    process.stdout.write(`${kleur.gray("No workloads in this organization.")} Run ${kleur.cyan("understudy workloads create <name>")} to create one.\n`);
     return;
   }
   const rows = workloads.map((w) => ({

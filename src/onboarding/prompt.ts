@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { globalConfigDir } from "../config/paths.js";
 
-/** Where install.sh and `orchestra init` keep install markers. */
+/** Where install.sh and `understudy init` keep install markers. */
 export function installStateDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.UNDERSTUDY_INSTALL_STATE_DIR) return env.UNDERSTUDY_INSTALL_STATE_DIR;
   return join(env.UNDERSTUDY_LAB ?? join(globalConfigDir(), "agent-tools"), "install-state");
@@ -26,7 +26,7 @@ export function onboardingPrompt(context: PromptContext): string {
     ? "Use the Orchestra onboarding skill with the lower-Anthropic-bill path for this project, then the lower-anthropic-bill skill. Do not spend money, upload data, or call providers without my explicit approval and a cap."
     : "Use the Orchestra onboarding skill for this project.";
   if (!context.signedIn) {
-    prompt += " I'm not signed in to Orchestra yet; if an account is needed, ask me to run `orchestra login` in my terminal.";
+    prompt += " I'm not signed in to Orchestra yet; if an account is needed, ask me to run `understudy login` in my terminal.";
   }
   if (context.labStarted) {
     prompt += " The installer started the local model lab in the background.";

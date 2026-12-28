@@ -157,7 +157,7 @@ export async function runInit(options: InitOptions, prompts: InitPrompts, versio
       signedIn = Boolean(readCredentials());
       list.resume();
       if (signedIn) list.done("signin", `Signed in as ${email}`);
-      else list.skip("signin", "Not signed in — run `orchestra login` any time");
+      else list.skip("signin", "Not signed in — run `understudy login` any time");
     }
   }
 
@@ -237,7 +237,7 @@ async function startLocalModelLab(list: Checklist, prompts: InitPrompts, attenti
   } else {
     attention.push({
       message: "uv is not installed, so the MLX runtime was not set up. Install uv, then run:",
-      fix: "brew install uv && orchestra models runtime install",
+      fix: "brew install uv && understudy models runtime install",
     });
   }
   const pullLog = join(logDir, `model-pull-${stamp}.log`);

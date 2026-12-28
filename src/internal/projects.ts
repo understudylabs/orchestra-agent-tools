@@ -88,7 +88,7 @@ export async function resolveProjectRef(auth: ResolvedAuth, ref: ProjectRef): Pr
   const projects = await listProjects(auth);
   const project = projects.find((candidate) => candidate.slug === ref.slug);
   if (!project) {
-    throw new Error(`No project with slug "${ref.slug}" in org ${auth.orgId}. Run \`orchestra projects list\` to see what's available.`);
+    throw new Error(`No project with slug "${ref.slug}" in org ${auth.orgId}. Run \`understudy projects list\` to see what's available.`);
   }
   return { id: project.id, slug: project.slug };
 }

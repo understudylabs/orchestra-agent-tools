@@ -36,7 +36,7 @@ function routeSetupCode(opts: SetupCodeOpts, json: boolean): void {
     skill: "skills/onboard/setup-code.md",
     recipe,
     file_hint: opts.file ?? null,
-    next_command: "orchestra setup",
+    next_command: "understudy setup",
     message:
       "Use the onboarding skill and referenced recipe to patch the application. The CLI no longer rewrites source code directly.",
   };
@@ -54,7 +54,7 @@ function routeSetupCode(opts: SetupCodeOpts, json: boolean): void {
       `Recipe: ${payload.recipe}`,
       opts.file ? `File hint: ${opts.file}` : null,
       "",
-      "Run `orchestra setup` to install the onboarding skill, then ask your coding agent to convert this repo to Orchestra.",
+      "Run `understudy setup` to install the onboarding skill, then ask your coding agent to convert this repo to Orchestra.",
       "The CLI does not rewrite source code directly.",
     ]
       .filter((line): line is string => line !== null)

@@ -8,7 +8,7 @@ one-command front door downloads one exact raw workload day before handing the
 source to the coding agent and this compiler locally:
 
 ```sh
-orchestra evals build \
+understudy evals build \
   --workload <workload> \
   --name <eval-name>
 ```
@@ -23,7 +23,7 @@ for the service-versus-agent ownership boundary and privacy gates.
 ## Compile or resume
 
 ```sh
-orchestra traces build-benchmark \
+understudy traces build-benchmark \
   --source .understudy/captures \
   --output .understudy/benchmarks/automation \
   --workload automation \
@@ -44,7 +44,7 @@ Serve the viewer instead of opening its file URL directly, so lazy capture
 loading works:
 
 ```sh
-orchestra traces serve --benchmark .understudy/benchmarks/automation --port 3003
+understudy traces serve --benchmark .understudy/benchmarks/automation --port 3003
 ```
 
 ## Apply final judgments
@@ -52,7 +52,7 @@ orchestra traces serve --benchmark .understudy/benchmarks/automation --port 3003
 Export JSONL from the viewer, then run:
 
 ```sh
-orchestra traces import-reviews \
+understudy traces import-reviews \
   --benchmark .understudy/benchmarks/automation \
   --reviews ~/Downloads/benchmark-reviews.jsonl
 ```
@@ -64,7 +64,7 @@ benchmark status deterministically.
 ## Plan and run replays
 
 ```sh
-orchestra traces plan-replays \
+understudy traces plan-replays \
   --benchmark .understudy/benchmarks/automation \
   --model incumbent-model candidate-model
 ```
@@ -75,7 +75,7 @@ contract, and the GEPA-before-training ladder. It performs no provider calls.
 Run a bounded approved slice only when the user authorizes those model calls:
 
 ```sh
-orchestra traces run-replays \
+understudy traces run-replays \
   --benchmark .understudy/benchmarks/automation \
   --model incumbent-model candidate-model \
   --variant authentic_history errors_and_retries saturation \
@@ -102,7 +102,7 @@ arguments. `author-tasks` adds a human-readable proposal on top of that
 evidence:
 
 ```sh
-orchestra traces author-tasks \
+understudy traces author-tasks \
   --benchmark .understudy/benchmarks/automation \
   --limit 25            # optional bound
   # --model gemma-4-31b-it   (default: a cheap capable model from /v1/models)

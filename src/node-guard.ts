@@ -5,6 +5,6 @@ import { nodeVersionProblem } from "./node-version.js";
 
 const problem = nodeVersionProblem();
 if (problem) {
-  process.stderr.write(`orchestra: ${problem.split("\n").join("\n  ")}\n`);
+  process.stderr.write(`understudy: ${problem.split("\n").join("\n  ")}\n`);
   process.exit(1);
 }

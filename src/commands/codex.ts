@@ -95,7 +95,7 @@ export async function launchCodex(args: string[], opts: Options): Promise<void> 
   try {
     if (!opts.resume) writeFileSync(join(dir, "session.json"), JSON.stringify(session) + "\n", { mode: 0o600, flag: "wx" });
     writeFileSync(join(home, "config.toml"), config, { mode: 0o600 });
-    process.stderr.write(`Orchestra Codex session: ${session.session_id}\nResume: orchestra codex --resume ${session.session_id}\nUses a separate Codex home; your normal Codex configuration is unchanged.\n`);
+    process.stderr.write(`Orchestra Codex session: ${session.session_id}\nResume: understudy codex --resume ${session.session_id}\nUses a separate Codex home; your normal Codex configuration is unchanged.\n`);
     const child = spawn("codex", [...codexOverrides(session), ...codexArguments(args, Boolean(opts.resume))], { cwd: root, env: codexEnvironment(process.env, home, auth.token), stdio: "inherit" });
     process.exitCode = await new Promise<number>((resolve, reject) => {
       child.once("error", () => reject(new Error("Could not launch Codex. Install Codex CLI and retry.")));

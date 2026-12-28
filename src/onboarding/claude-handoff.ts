@@ -30,7 +30,7 @@ export async function finishClaudeSetup(start = true, deps = {
     const cwd = action === "folder" ? resolve((await deps.folder()).replace(/^~(?=$|\/)/, homedir())) : deps.cwd;
     deps.write(`Opening Claude Code in ${cwd}. Type your request after Claude opens. Exit Claude with /exit.`);
     const code = await deps.launch(cwd);
-    if (code !== 0) deps.write("Claude did not exit successfully. Your Orchestra configuration is still installed. Check it with orchestra claude-setup status.");
+    if (code !== 0) deps.write("Claude did not exit successfully. Your Orchestra configuration is still installed. Check it with understudy claude-setup status.");
   }
-  deps.write("\nYou are back in your terminal, not in Claude. To start a conversation, open a new terminal and type this command, or run orchestra claude-native-launch here:\n\n  claude\n\nThen type your request inside Claude. To work on a project, first change into its folder. To resume a conversation later, run claude --resume.\n");
+  deps.write("\nYou are back in your terminal, not in Claude. To start a conversation, open a new terminal and type this command, or run understudy claude-native-launch here:\n\n  claude\n\nThen type your request inside Claude. To work on a project, first change into its folder. To resume a conversation later, run claude --resume.\n");
 }

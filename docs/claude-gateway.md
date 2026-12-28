@@ -1,11 +1,11 @@
 # Claude Code through Orchestra
 
-`orchestra claude` uses your saved Orchestra credential only in the Claude
-child process. Install Claude Code and sign in with `orchestra login` first.
+`understudy claude` uses your saved Orchestra credential only in the Claude
+child process. Install Claude Code and sign in with `understudy login` first.
 Run from a named Git branch with a GitHub `origin` remote.
 
 ```sh
-orchestra claude --org org_example --workload coding \
+understudy claude --org org_example --workload coding \
   --environment test -- --model <gateway-model-id>
 ```
 
@@ -20,8 +20,8 @@ Orchestra home directory. It does not save the API key in that metadata.
 Resume from the same worktree and branch:
 
 ```sh
-orchestra claude --resume <session-id> -- --model <gateway-model-id>
-orchestra claude-session show <session-id>
+understudy claude --resume <session-id> -- --model <gateway-model-id>
+understudy claude-session show <session-id>
 ```
 
 The original base commit and routing scope stay fixed across resume. A changed
@@ -41,7 +41,7 @@ launch modes need separate compatibility checks.
 ## Account for a session without transcripts
 
 ```sh
-orchestra claude-session account <session-id>
+understudy claude-session account <session-id>
 ```
 
 The launcher gives each new session a persistent W3C traceparent header. This
@@ -86,14 +86,14 @@ created with `mktemp -d`, which is readable only by you.
 ```sh
 umask 077
 artifacts=$(mktemp -d)
-orchestra claude --org org_example --workload coding \
+understudy claude --org org_example --workload coding \
   --environment test -- --model <gateway-model-id> --max-budget-usd 1 \
   --output-format stream-json --verbose -p 'Describe this repository' \
   > "$artifacts/initial.jsonl"
-orchestra claude --resume <session-id> -- --model <gateway-model-id> \
+understudy claude --resume <session-id> -- --model <gateway-model-id> \
   --max-budget-usd 1 --output-format stream-json --verbose \
   -p 'Summarize your previous answer' > "$artifacts/resumed.jsonl"
-orchestra claude-session reconcile <session-id> \
+understudy claude-session reconcile <session-id> \
   --transcript "$artifacts/initial.jsonl" "$artifacts/resumed.jsonl" \
   --out "$artifacts/captures" --include-payload --yes
 ```
@@ -109,7 +109,7 @@ missing payloads or token discrepancies fail reconciliation.
 For a native interactive session, use its local Claude transcript explicitly:
 
 ```sh
-orchestra claude-session reconcile <session-id> \
+understudy claude-session reconcile <session-id> \
   --transcript-format native --transcript <private-transcript.jsonl> \
   --out <private-capture-directory> --include-payload --yes
 ```
@@ -131,9 +131,9 @@ report as the cost of an entire session. Keep exports outside version control.
 With the GitHub CLI authenticated:
 
 ```sh
-orchestra claude-session link <session-id>
+understudy claude-session link <session-id>
 # Select explicitly if more than one PR matches the branch:
-orchestra claude-session link <session-id> --pr 12
+understudy claude-session link <session-id> --pr 12
 ```
 
 The command verifies the PR head repository and branch against the session and
@@ -148,8 +148,8 @@ artifacts keyed by session ID.
 ## Inspect gateway model capabilities
 
 ```sh
-orchestra models capabilities <exact-model-id> --org <org-id>
-orchestra models capabilities --org <org-id> --json
+understudy models capabilities <exact-model-id> --org <org-id>
+understudy models capabilities --org <org-id> --json
 ```
 
 This reads `/v1/models` and reports context/output limits, tool support, parallel

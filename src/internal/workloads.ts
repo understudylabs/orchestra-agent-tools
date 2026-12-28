@@ -123,7 +123,7 @@ export async function resolveWorkload(
     const matches = workloads.filter((candidate) => candidate.name === value);
     if (matches.length > 1) throw new Error(`Workload name ${value} is ambiguous. Select an exact workload ID.`);
     if (!matches[0]) {
-      throw new Error(`No workload named ${value} in project ${project.slug ?? project.id}. Run \`orchestra workloads list\` or create it.`);
+      throw new Error(`No workload named ${value} in project ${project.slug ?? project.id}. Run \`understudy workloads list\` or create it.`);
     }
     return matches[0];
   }
@@ -136,7 +136,7 @@ export async function resolveWorkload(
         status: error.status,
         errorType: error.errorType,
         requestId: error.requestId,
-        message: `No single workload named ${value} in this organization: none exists, or more than one shares the name. Pass the workload ID or --project <slug>, or run \`orchestra workloads list\`.`,
+        message: `No single workload named ${value} in this organization: none exists, or more than one shares the name. Pass the workload ID or --project <slug>, or run \`understudy workloads list\`.`,
       });
     }
     throw error;

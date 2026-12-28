@@ -29,7 +29,7 @@ async function choose(message: string, supplied: string | undefined, choices: { 
   return select({ message, choices });
 }
 
-const updateGuidance = "Native/npm install: claude update. Homebrew: brew upgrade claude-code (or claude-code@latest if installed). WinGet: winget upgrade Anthropic.ClaudeCode. For managed installs, ask your administrator. Then run orchestra claude-setup again.";
+const updateGuidance = "Native/npm install: claude update. Homebrew: brew upgrade claude-code (or claude-code@latest if installed). WinGet: winget upgrade Anthropic.ClaudeCode. For managed installs, ask your administrator. Then run understudy claude-setup again.";
 
 export async function prepareClaudeVersion(deps = {
   check: checkClaudeVersion,
@@ -55,7 +55,7 @@ export async function prepareClaudeVersion(deps = {
     }
     const action = await deps.choose();
     if (action === "skip") {
-      deps.write("Gateway setup skipped. Run orchestra claude-setup when ready.");
+      deps.write("Gateway setup skipped. Run understudy claude-setup when ready.");
       return;
     }
     if (action === "update" && !await deps.update()) deps.write("Claude update did not complete. Use the installation-specific instructions above, then check again or skip.");
@@ -129,19 +129,19 @@ export async function accessibleOrganization(choices: { name: string; value: str
         ? "Sign-in completed, but this account still cannot access that organization. Check that you used the invited email, or ask your workspace administrator to confirm access."
         : "Its saved credential may have expired, been revoked, or lack organization access.";
       const message = `Cannot access ${label}. ${reason} Request ID: ${error.requestId || "unavailable"}.`;
-      if (!deps.interactive) throw new UnderstudyApiError({ status: error.status, errorType: error.errorType, requestId: error.requestId, message: `${message} In a terminal, run orchestra login --email <email>, then orchestra claude-setup.` });
+      if (!deps.interactive) throw new UnderstudyApiError({ status: error.status, errorType: error.errorType, requestId: error.requestId, message: `${message} In a terminal, run understudy login --email <email>, then understudy claude-setup.` });
       deps.write(message);
       const remaining = available.filter(choice => choice.value !== selected);
       const action = await deps.recover(remaining.length > 0);
       if (action === "login") {
         if (!await deps.login(selected)) {
-          deps.write("Sign-in did not complete. Setup stopped; run orchestra claude-setup when ready.");
+          deps.write("Sign-in did not complete. Setup stopped; run understudy claude-setup when ready.");
           return;
         }
         refreshed = true;
         available = await deps.reload();
         if (!available.length) {
-          deps.write("Sign-in did not provide organization access. Ask your workspace administrator to confirm membership, then run orchestra claude-setup.");
+          deps.write("Sign-in did not provide organization access. Ask your workspace administrator to confirm membership, then run understudy claude-setup.");
           return;
         }
         selected = supplied;
@@ -173,8 +173,8 @@ export async function existingClaudeSetup(deps = {
 }): Promise<boolean> {
   if (!deps.exists()) return true;
   const state = deps.read();
-  deps.write(`Orchestra is already configured: ${[state.config.org, state.config.project, state.config.workload].filter(Boolean).join(" / ")} (${state.config.environment}).\nRun claude normally. Check health: orchestra claude-setup status. Remove: orchestra claude-setup remove.`);
-  if (!deps.interactive) throw new Error("Setup is already configured; nothing changed. Run orchestra claude-setup interactively to keep, remove, or reconfigure it.");
+  deps.write(`Orchestra is already configured: ${[state.config.org, state.config.project, state.config.workload].filter(Boolean).join(" / ")} (${state.config.environment}).\nRun claude normally. Check health: understudy claude-setup status. Remove: understudy claude-setup remove.`);
+  if (!deps.interactive) throw new Error("Setup is already configured; nothing changed. Run understudy claude-setup interactively to keep, remove, or reconfigure it.");
   const action = await deps.select();
   if (action === "repair") { deps.write(JSON.stringify(deps.repair(), null, 2)); return false; }
   if (action === "models") { deps.write(refreshNativeClaudeModels().next); return false; }
@@ -193,7 +193,7 @@ export async function setupNativeClaude(opts: Options = {}) {
   const version = await prepareClaudeVersion();
   if (!version) return;
   let credentials = readCredentials();
-  if (!credentials || !Object.keys(credentials.orgs).length) throw new Error("Sign in first with orchestra login, then run orchestra claude-setup.");
+  if (!credentials || !Object.keys(credentials.orgs).length) throw new Error("Sign in first with understudy login, then run understudy claude-setup.");
   if (process.env.UNDERSTUDY_API_KEY || process.env.UNDERSTUDY_GATEWAY_URL) throw new Error("Unset shell credential/gateway overrides; persistent setup uses your saved organization credential.");
   const organizations = await organizationChoices(credentials);
   const accessible = await accessibleOrganization(organizations, opts.org);
@@ -201,7 +201,7 @@ export async function setupNativeClaude(opts: Options = {}) {
   const { org, workloads } = accessible;
   const organizationLabel = accessible.name;
   credentials = readCredentials();
-  if (!credentials) throw new Error("Saved sign-in is no longer available. Run orchestra claude-setup again.");
+  if (!credentials) throw new Error("Saved sign-in is no longer available. Run understudy claude-setup again.");
   const auth = resolveAuth(org);
   // --project limits the choice to one project and keeps it as a header.
   const chosenProject = opts.project ? await resolveProjectRef(auth, { slug: opts.project }) : null;
@@ -217,7 +217,7 @@ export async function setupNativeClaude(opts: Options = {}) {
     if (!catalog.some(candidate => candidate.id === model && candidate.id.startsWith("claude-"))) throw new Error("The requested Claude model is not available in this organization.");
   }
   const capture = selectedWorkload.capture_enabled;
-  process.stdout.write(`\n${version}\nDefault: ${organizationLabel} / ${project ? `${project} / ` : ""}${workload} (${environment})\nModel: ${model ?? "Use Claude’s current/default model; switch with /model"}\n\nThis user-level setup applies to future claude sessions across repositories. Model requests, responses, and repository/branch metadata will go through Orchestra.\nWorkload capture: ${capture === true ? "enabled" : capture === false ? "disabled" : "unknown"}. Retention follows workspace policy; this wizard does not verify retention.\nExisting settings are backed up privately. Remove with: orchestra claude-setup remove\n`);
+  process.stdout.write(`\n${version}\nDefault: ${organizationLabel} / ${project ? `${project} / ` : ""}${workload} (${environment})\nModel: ${model ?? "Use Claude’s current/default model; switch with /model"}\n\nThis user-level setup applies to future claude sessions across repositories. Model requests, responses, and repository/branch metadata will go through Orchestra.\nWorkload capture: ${capture === true ? "enabled" : capture === false ? "disabled" : "unknown"}. Retention follows workspace policy; this wizard does not verify retention.\nExisting settings are backed up privately. Remove with: understudy claude-setup remove\n`);
   if (!opts.yes) {
     if (!process.stdin.isTTY) throw new Error("Use --yes to enable this persistent default after reviewing the routing and capture scope.");
     if (!await confirm({ message: "Use Orchestra for future Claude Code sessions?", default: true })) return;
@@ -226,7 +226,7 @@ export async function setupNativeClaude(opts: Options = {}) {
   process.stdout.write(result.next + "\n");
   if (!opts.verify) {
     if (!process.stdin.isTTY || !await confirm({ message: "Verify setup with a small billable Claude request? Uses a fixed prompt, no tools or repository files, and test traffic.", default: true })) {
-      process.stdout.write("Configured, but not verified. Run orchestra claude-setup verify before relying on this setup.\n");
+      process.stdout.write("Configured, but not verified. Run understudy claude-setup verify before relying on this setup.\n");
       return;
     }
   }
@@ -261,18 +261,18 @@ export async function verifyClaudeSetup(deps = {
     } catch (error) {
       if (error instanceof ClaudeSetupCheckError) deps.write(error.message);
       deps.write("Claude did not complete the setup check. Configuration is not verified. Check access, model availability and connection before retrying.");
-      if (!deps.interactive) throw new Error("Claude setup check failed; run orchestra claude-setup verify interactively for recovery.");
+      if (!deps.interactive) throw new Error("Claude setup check failed; run understudy claude-setup verify interactively for recovery.");
     }
     const action = await deps.recover();
     if (action === "retry") continue;
     if (action === "login") {
       if (await deps.login()) continue;
-      deps.write("Sign-in stopped. Back in your terminal, run orchestra claude-setup verify when ready to retry.");
+      deps.write("Sign-in stopped. Back in your terminal, run understudy claude-setup verify when ready to retry.");
       return "unverified";
     }
     if (action === "restore") { deps.write(deps.remove().next); return "restored"; }
     if (action === "change") return "change";
-    deps.write("Setup is not verified. You are returning to your terminal. Run orchestra claude-setup verify when ready to retry, or orchestra claude-setup remove to restore your previous settings.");
+    deps.write("Setup is not verified. You are returning to your terminal. Run understudy claude-setup verify when ready to retry, or understudy claude-setup remove to restore your previous settings.");
     return "unverified";
   }
 }
@@ -316,7 +316,7 @@ export function registerClaudeSetupCommand(program: Command) {
       }
       const hook = nativeClaudeHookStatus();
       if (hook !== "current") drift.push("native_hook");
-      process.stdout.write(JSON.stringify({ enabled: true, hook, verification: { configuration: drift.length ? "needs_attention" : "configured", inference: "not_checked", capture: "not_checked" }, repair: "orchestra claude-setup repair", claude: checkClaudeVersion(), defaults: state.config, settings_drift: drift, limits: "Local terminal integration. Project/managed settings, shell overrides, --bare/--safe-mode, or disabled mods can prevent it. Run a smoke session to verify routing.", remove: "orchestra claude-setup remove" }, null, 2) + "\n");
+      process.stdout.write(JSON.stringify({ enabled: true, hook, verification: { configuration: drift.length ? "needs_attention" : "configured", inference: "not_checked", capture: "not_checked" }, repair: "understudy claude-setup repair", claude: checkClaudeVersion(), defaults: state.config, settings_drift: drift, limits: "Local terminal integration. Project/managed settings, shell overrides, --bare/--safe-mode, or disabled mods can prevent it. Run a smoke session to verify routing.", remove: "understudy claude-setup remove" }, null, 2) + "\n");
       if (drift.length) process.exitCode = 1;
     });
   });

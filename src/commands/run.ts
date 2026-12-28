@@ -21,7 +21,7 @@ interface ResolvedRunEnv {
 }
 
 /**
- * `orchestra run -- <command>` — run an arbitrary child command with the
+ * `understudy run -- <command>` — run an arbitrary child command with the
  * authenticated Understudy key injected into that process only.
  *
  * This is the agent-first bridge: skills can execute local inference
@@ -33,7 +33,7 @@ export function registerRunCommand(program: Command): void {
     .command("run")
     .description("Run a command with the authenticated Orchestra API key injected.")
     .allowUnknownOption(true)
-    .argument("<command...>", "Command to run after --, for example: orchestra run -- npm run gepa")
+    .argument("<command...>", "Command to run after --, for example: understudy run -- npm run gepa")
     .action(async function (this: Command, command: string[]) {
       await runAction(this, () => runWithUnderstudyEnv(command, isJsonMode(this)));
     });
@@ -46,7 +46,7 @@ async function runWithUnderstudyEnv(
   const resolved = resolveRunEnv();
   const [bin, ...args] = command;
   if (!bin) {
-    throw new Error("Usage: orchestra run -- <command>");
+    throw new Error("Usage: understudy run -- <command>");
   }
 
   const startedAt = Date.now();
@@ -142,7 +142,7 @@ function resolveRunEnv(): ResolvedRunEnv {
   const config = readProjectConfig();
   const credentials = readCredentials();
   if (!credentials) {
-    throw new Error("Not signed in. Run `orchestra login` once, then re-run this command.");
+    throw new Error("Not signed in. Run `understudy login` once, then re-run this command.");
   }
 
   const orgCredentials = config ? credentials.orgs[config.org_id] : undefined;
@@ -153,7 +153,7 @@ function resolveRunEnv(): ResolvedRunEnv {
     DEFAULT_GATEWAY_URL;
 
   if (!apiKey) {
-    throw new Error("Not signed in. Run `orchestra login` once, then re-run this command.");
+    throw new Error("Not signed in. Run `understudy login` once, then re-run this command.");
   }
 
   return {

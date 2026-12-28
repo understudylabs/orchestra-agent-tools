@@ -102,7 +102,7 @@ async function runList(cmd: Command, opts: OrgOpt): Promise<void> {
 
   if (res.data.keys.length === 0) {
     process.stdout.write(
-      `${kleur.gray("No API keys in this org.")} Run ${kleur.cyan("orchestra keys create")} to mint one.\n`,
+      `${kleur.gray("No API keys in this org.")} Run ${kleur.cyan("understudy keys create")} to mint one.\n`,
     );
     return;
   }

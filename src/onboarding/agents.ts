@@ -142,6 +142,6 @@ export function startTargets(probe: AgentProbe): StartTarget[] {
     kind: "paste",
     steps: (project) => [`Open ${project} in your coding agent`, "Paste the prompt into a new chat"],
   });
-  targets.push({ id: "later", label: "Later", hint: "run `orchestra start` any time", kind: "later" });
+  targets.push({ id: "later", label: "Later", hint: "run `understudy start` any time", kind: "later" });
   return targets;
 }

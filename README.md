@@ -21,8 +21,10 @@ Orchestra (formerly Understudy) maintains this public, MIT-licensed skill
 library plus a thin CLI. It gives your coding agent the playbooks to evaluate
 an AI workload locally, optimize it, and route it to a better-value model —
 **local-first, with no uploads, no provider calls, and nothing spent by
-default**. The CLI and plugin are `orchestra` (`understudy` still works as a
-CLI alias, and rerunning the installer replaces the old `understudy` plugin).
+default**. The CLI command is `understudy` and the plugin is `orchestra` (rerunning the
+installer replaces the old `understudy` plugin). Earlier releases also
+installed the command as `orchestra`; that name now belongs to the Orchestra
+CLI (`@orchestraai/cli`), so use `understudy` with this package.
 
 ## Get started (30 seconds)
 
@@ -32,9 +34,9 @@ curl -fsSL https://raw.githubusercontent.com/understudylabs/orchestra-agent-tool
 
 You need macOS or Linux (on Windows, use WSL) and Node.js 22.19 or newer. The
 installer checks both before it changes anything and tells you the fix for your
-machine; with Homebrew it offers to install Node for you. Run `orchestra doctor`
+machine; with Homebrew it offers to install Node for you. Run `understudy doctor`
 any time to see what Orchestra can find. The installer then installs the CLI
-and hands over to `orchestra init`, a short guided setup:
+and hands over to `understudy init`, a short guided setup:
 
 1. **What to set up:** Orchestra account + coding-agent plugin (recommended),
    the same plus the local model lab (Apple Silicon: the Orchestra 2B model,
@@ -47,7 +49,7 @@ and hands over to `orchestra init`, a short guided setup:
 3. **Where do you want to start?** Claude Code (or the Codex CLI) opens here
    with Orchestra ready. For the Claude desktop app, ChatGPT (Codex) or Cursor,
    the prompt is copied and the app is opened; paste it into a new chat. Run
-   `orchestra start` to get back to this screen any time.
+   `understudy start` to get back to this screen any time.
 
 Anything that needs your attention is listed once, at the end.
 
@@ -55,7 +57,7 @@ Codex Desktop does not require the Codex CLI for plugin setup. Without a
 `codex` executable, the installer adds Orchestra to your personal plugin
 marketplace, preserving other entries. Restart Codex Desktop or ChatGPT, open
 Plugins, select your personal marketplace, and install Orchestra; then start a
-new chat. This adds skills, not gateway routing. The `orchestra codex` gateway
+new chat. This adds skills, not gateway routing. The `understudy codex` gateway
 launcher still requires the Codex CLI. To remove the Desktop plugin, uninstall
 it in Plugins and remove only its `orchestra` entry from
 `~/.agents/plugins/marketplace.json`.
@@ -91,7 +93,7 @@ agents the activation command differs slightly — see
 <summary><b>Installer options: non-interactive, resume, agent selection, developer install</b></summary>
 
 Non-interactive installs use option 1 without prompting (sign in later with
-`orchestra login`); add `--local-models` for the lab on Apple Silicon or
+`understudy login`); add `--local-models` for the lab on Apple Silicon or
 `--skip-login` to skip the sign-in prompt:
 
 ```bash
@@ -164,7 +166,7 @@ flowchart LR
 ```
 
 Registration is not required for that loop. Hosted gateway access is available
-after `orchestra login`; browser, channel, daemon, and desktop-runtime
+after `understudy login`; browser, channel, daemon, and desktop-runtime
 commands remain outside this public CLI until intentionally extracted.
 
 ## How it's built
@@ -174,7 +176,7 @@ supported coding agents share the same [`skills/`](skills/) tree and differ
 only in a thin adapter: manifest, install path, reload step, and onboarding
 invocation. The adapter registry lives in
 [`docs/agent-platform-adapters.md`](docs/agent-platform-adapters.md) and is
-exposed through `orchestra platforms`.
+exposed through `understudy platforms`.
 
 | Spine | Path | Purpose |
 | --- | --- | --- |
@@ -219,26 +221,26 @@ For manual setup, removal, or adapter internals, see
 also inspect the live registry from the CLI:
 
 ```bash
-orchestra platforms
-orchestra platforms --inspect claude-code
-orchestra --json platforms
+understudy platforms
+understudy platforms --inspect claude-code
+understudy --json platforms
 ```
 
 ## First commands
 
 ```bash
-orchestra spine              # prints the public workflow
-orchestra skills --list      # list every installed skill
-orchestra skills --search gateway
-orchestra platforms          # supported agent adapters
-orchestra doctor             # local environment check
-orchestra models runtime doctor  # verify the pinned Apple Silicon VLM engine
+understudy spine              # prints the public workflow
+understudy skills --list      # list every installed skill
+understudy skills --search gateway
+understudy platforms          # supported agent adapters
+understudy doctor             # local environment check
+understudy models runtime doctor  # verify the pinned Apple Silicon VLM engine
 ```
 
 `spine` prints the public workflow and points agents at
 `skills/understudy/SKILL.md`.
 
-Understudy Desktop is deprecated; the remaining `orchestra desktop` commands
+Understudy Desktop is deprecated; the remaining `understudy desktop` commands
 print a deprecation warning and will be removed in a future release. See
 [`docs/desktop-deprecation.md`](docs/desktop-deprecation.md).
 
@@ -299,22 +301,22 @@ Everything above runs without an account. When you want the hosted gateway,
 the first auth journey is intentionally narrow:
 
 ```bash
-orchestra login --email you@company.com   # emails a one-time code
-orchestra login --code 123456             # completes sign-in (non-TTY shells)
-orchestra doctor --hosted
-orchestra workloads list
-orchestra workloads create classify --capture
-orchestra gateway probe --provider anthropic --workload classify
-orchestra captures list --workload classify
-orchestra captures list --workload classify --from 2026-06-07T10:14:00Z --to 2026-06-07T10:16:00Z --json
-orchestra captures export --request-ids-file request-ids.txt --out .understudy/capture-batch --include-payload --yes
-orchestra traces export <trace-id> --out .understudy/trace-exports --include-payload --yes
-orchestra traces export --trace-ids-file trace-ids.txt --out .understudy/trace-exports --include-payload --yes
-orchestra traces export --workload classify --date 2026-08-29 --out .understudy/trace-exports/day --include-payload --yes
-orchestra evals build --workload classify --name classification-day --out .understudy/evals/classification-day --yes
-orchestra routes set classify --model-id glm-5.1 --traffic-pct 10
-orchestra routes show classify
-orchestra routes clear classify
+understudy login --email you@company.com   # emails a one-time code
+understudy login --code 123456             # completes sign-in (non-TTY shells)
+understudy doctor --hosted
+understudy workloads list
+understudy workloads create classify --capture
+understudy gateway probe --provider anthropic --workload classify
+understudy captures list --workload classify
+understudy captures list --workload classify --from 2026-06-07T10:14:00Z --to 2026-06-07T10:16:00Z --json
+understudy captures export --request-ids-file request-ids.txt --out .understudy/capture-batch --include-payload --yes
+understudy traces export <trace-id> --out .understudy/trace-exports --include-payload --yes
+understudy traces export --trace-ids-file trace-ids.txt --out .understudy/trace-exports --include-payload --yes
+understudy traces export --workload classify --date 2026-08-29 --out .understudy/trace-exports/day --include-payload --yes
+understudy evals build --workload classify --name classification-day --out .understudy/evals/classification-day --yes
+understudy routes set classify --model-id glm-5.1 --traffic-pct 10
+understudy routes show classify
+understudy routes clear classify
 ```
 
 To correlate a database execution with hosted captures when no request ID was
@@ -377,11 +379,11 @@ and the [CLI command reference](https://docs.understudylabs.com/open-source/cli)
 for every command in the journey above.
 
 For agents that read loose `.claude/skills/` directories but not plugins,
-`orchestra setup` remains as the legacy fallback: it copies the onboarding
+`understudy setup` remains as the legacy fallback: it copies the onboarding
 skill into `./.claude/skills/` (`--global` for `~/.claude/skills/`). Either
 way, then ask the coding agent to convert the current repo to Orchestra or
 add a thin GEPA/DSPy optimizer. The installed onboarding skill starts by
-checking `orchestra status --json` and stops with a clear login instruction
+checking `understudy status --json` and stops with a clear login instruction
 if the user is not authenticated.
 
 </details>
@@ -431,14 +433,14 @@ recipe.
 `gateway probe` sends one explicit tiny request. It is not a daemon, proxy,
 browser, chat runtime, or hosted agent surface. Full-runtime command names such
 as `browser`, `channels`, `schedule`, `daemon`, `agent`, and `chat` are not
-registered in this public CLI. Use `orchestra skills --search <query>` to find
+registered in this public CLI. Use `understudy skills --search <query>` to find
 the relevant capability skill instead.
 
 For GEPA/DSPy work, the CLI stays as the guide and gate surface while Python is
 used only for small local optimizer environments:
 
 ```bash
-orchestra optimize-workload adapter run --repo . --adapter dspy-gepa \
+understudy optimize-workload adapter run --repo . --adapter dspy-gepa \
   --samples samples.json --input-keys question --output-keys answer \
   --model student-model --reflection-model reflection-model \
   --budget-usd <approved-usd> \
@@ -457,7 +459,7 @@ logs, and owner-only optimizer receipts are local runtime state. They are not
 package infrastructure and must not be committed.
 
 For durable model comparison and prompt optimization in a TypeScript app,
-run `orchestra workflows init optimize-workload`. The
+run `understudy workflows init optimize-workload`. The
 [Vercel Workflow recipe](docs/optimize-workload-workflow.md) starts with
 synthetic data and stops at a dev candidate for review.
 
@@ -507,14 +509,14 @@ MIT.
 
 Claude Desktop uses its own third-party inference profile. Quit Desktop before
 setup; Orchestra creates the profile on first use without enabling Developer
-Mode or opening the configuration screen. Run `orchestra claude-desktop` for the setup,
-reconfigure and removal menu; it is also available in `orchestra init` and
-`orchestra start`. Guided setup validates your selected scope and offers to open
+Mode or opening the configuration screen. Run `understudy claude-desktop` for the setup,
+reconfigure and removal menu; it is also available in `understudy init` and
+`understudy start`. Guided setup validates your selected scope and offers to open
 Desktop when done. For scripted setup:
 
 ```sh
-orchestra claude-desktop setup --org org_example --workload desktop --model claude-sonnet-5 --environment test --yes
-orchestra claude-desktop status
+understudy claude-desktop setup --org org_example --workload desktop --model claude-sonnet-5 --environment test --yes
+understudy claude-desktop status
 ```
 
 Use an existing workload and a Claude model available to your organization.
@@ -531,18 +533,18 @@ non-Claude models, or long-session compatibility. Do not run the internal
 `credential` subcommand yourself: its stdout is a credential protocol for Desktop.
 
 To restore the previous profile, quit Desktop, run
-`orchestra claude-desktop remove`, and restart Desktop. Re-run setup to change
+`understudy claude-desktop remove`, and restart Desktop. Re-run setup to change
 scope or models; externally edited Orchestra profiles are preserved and require
 manual reconciliation. Other profiles are left intact.
 
 ### Claude Code gateway attribution
 
 Run Claude Code with persistent session and Git attribution using
-`orchestra claude`. See [setup, resume, capture/cost reconciliation and PR linking](docs/claude-gateway.md).
+`understudy claude`. See [setup, resume, capture/cost reconciliation and PR linking](docs/claude-gateway.md).
 
 ### Use Claude Code through Orchestra by default
 
-Run `orchestra claude-setup` once to choose an organization, workload,
+Run `understudy claude-setup` once to choose an organization, workload,
 traffic environment, and capture preferences. Your current model choice is preserved.
 The wizard offers a small billable request through Claude before reporting Ready.
 The check uses a fixed prompt with no tools or repository files and labels the
@@ -556,17 +558,17 @@ repository configuration is not required. Requires Claude Code 2.1.309 or later.
 Gateway settings live in Orchestra’s private terminal settings file. A managed
 bash/zsh function applies them only to terminal launches; Claude Desktop keeps
 its own account or gateway authentication. Existing installs should run
-`orchestra claude-setup repair` to migrate shared settings (backed up privately).
-In an already-open terminal, use `orchestra claude-native-launch` until you open
+`understudy claude-setup repair` to migrate shared settings (backed up privately).
+In an already-open terminal, use `understudy claude-native-launch` until you open
 a new shell. Scripts that bypass shell functions must use that command too.
 
-To check an existing setup, run `orchestra claude-setup verify` (billable).
+To check an existing setup, run `understudy claude-setup verify` (billable).
 Noninteractive setup runs the check only with `--verify`; otherwise it reports
 configuration as unverified. Failed checks offer retry, sign-in, scope changes,
 or removal and restoration.
 
-`orchestra start` offers optional launch, resume, setup status, and session
-reports. `orchestra claude-setup remove` restores the settings Orchestra changed
+`understudy start` offers optional launch, resume, setup status, and session
+reports. `understudy claude-setup remove` restores the settings Orchestra changed
 and preserves later user edits. Restart Claude after removal. This is a local
 terminal integration; managed policies, disabled mods, and explicit settings or
 shell overrides can prevent it. Setup does not change those policies. Repository
@@ -577,7 +579,7 @@ Gateway setup adds **Orchestra Flash** to Claude's `/model` picker
 without changing the default model. It currently uses the exact
 `deepseek-v4.1-flash-1017` model ID; this is a friendly label, not a gateway alias.
 Existing custom picker entries are preserved.
-After upgrading an existing setup, run `orchestra claude-setup models` (also
+After upgrading an existing setup, run `understudy claude-setup models` (also
 available in the setup menu), then restart Claude. Managed model restrictions
 still apply. Select the model explicitly with `/model deepseek-v4.1-flash-1017`
 if your custom picker slot is already in use.
@@ -586,16 +588,16 @@ if your custom picker slot is already in use.
 
 Run Codex CLI through Orchestra’s native OpenAI Responses route in a separate
 Codex home. Your normal Codex configuration, sign-in, and desktop sessions stay
-unchanged. Sign in with `orchestra login` first, then choose your scope and a
+unchanged. Sign in with `understudy login` first, then choose your scope and a
 native OpenAI model:
 
 ```sh
-orchestra codex --org org_example --workload codex --environment test --model <openai-model-id>
+understudy codex --org org_example --workload codex --environment test --model <openai-model-id>
 ```
 
 For automation, append `-- exec --json "your task"`. The launcher prints an
 Orchestra session ID; resume from the same directory and branch with
-`orchestra codex --resume <session-id>` (or append `-- exec "follow-up"`).
+`understudy codex --resume <session-id>` (or append `-- exec "follow-up"`).
 Credentials are passed through the child environment, not saved in Codex’s
 configuration. Requests carry scope, session, and available Git attribution.
 Request compression is disabled to preserve request capture.
