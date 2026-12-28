@@ -64,7 +64,7 @@ Identify the source shape first:
   build a local eval project from it:
 
   ```sh
-  orchestra evals build --workload <name> --name <name> --yes
+  understudy evals build --workload <name> --name <name> --yes
   ```
 
   The command asks before it downloads anything that may contain prompts or
@@ -73,7 +73,7 @@ Identify the source shape first:
   candidates for a window:
 
   ```sh
-  orchestra evals catalog --workload <name> \
+  understudy evals catalog --workload <name> \
     --from <iso> --to <iso> --limit 50 --seed <seed> \
     --out .understudy/evals/catalog.json --json
   ```
@@ -104,7 +104,7 @@ For a local, call-by-call inspection of one trace, build the bundled trace
 viewer first:
 
 ```sh
-orchestra traces build-viewer \
+understudy traces build-viewer \
   --source .understudy/captures \
   --trace-id <trace-id> \
   --output .understudy/trace-viewer/<trace-id>
@@ -119,7 +119,7 @@ input aliases, output contract, and privacy boundary.
 For multi-turn tool workloads, start the deterministic foundry with:
 
 ```sh
-orchestra traces build-benchmark \
+understudy traces build-benchmark \
   --source .understudy/captures \
   --output .understudy/benchmarks/latest \
   --max-age-days 3

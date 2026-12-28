@@ -78,12 +78,12 @@ export async function runStatus(json = false): Promise<0 | 1> {
     await trackStatusChecked({ configured: false, signedIn: false });
     if (json) {
       process.stdout.write(
-        `${JSON.stringify({ ok: true, configured: false, signed_in: false, hint: "Run `orchestra login`." })}\n`,
+        `${JSON.stringify({ ok: true, configured: false, signed_in: false, hint: "Run `understudy login`." })}\n`,
       );
       return 0;
     }
     process.stdout.write(
-      `${kleur.yellow("not signed in")} — run ${kleur.bold("orchestra login")} to sign in or register.\n`,
+      `${kleur.yellow("not signed in")} — run ${kleur.bold("understudy login")} to sign in or register.\n`,
     );
     return 0;
   }

@@ -43,8 +43,8 @@ function isDirectory(path: string): boolean {
 }
 
 /**
- * "Where do you want to start?" — the last screen of `orchestra init` and the
- * whole of `orchestra start`. One question, then only the steps for the
+ * "Where do you want to start?" — the last screen of `understudy init` and the
+ * whole of `understudy start`. One question, then only the steps for the
  * answer: terminal agents start here with the prompt, desktop apps get the
  * prompt on the clipboard and are opened, anything else gets the prompt.
  */
@@ -62,7 +62,7 @@ export async function runStart(deps: StartDeps): Promise<StartResult> {
   );
   const chosen = deps.targets.find((candidate) => candidate.id === target);
   if (!chosen || chosen.kind === "later") {
-    deps.print(`Run ${kleur.cyan("orchestra start")} any time to come back here.`);
+    deps.print(`Run ${kleur.cyan("understudy start")} any time to come back here.`);
     return { target: "later", project, copied: false };
   }
 

@@ -32,7 +32,7 @@ reading `.env` values, and records the choice without printing keys.
 Do not ask the developer to paste an API key. Use the CLI registration flow and
 let the CLI store credentials outside the repo.
 
-Do not print, commit, or write `sk_*` values into artifacts. `orchestra run`
+Do not print, commit, or write `sk_*` values into artifacts. `understudy run`
 injects `UNDERSTUDY_API_KEY`, `UNDERSTUDY_GATEWAY_URL`, and the non-secret
 `UNDERSTUDY_ORG_ID` when known only into the child process environment.
 
@@ -64,7 +64,7 @@ per client (Anthropic SDK, OpenAI SDK, raw fetch/SSE) are in
 
 ## Resolve CLI
 
-Prefer the installed `orchestra` binary. If it is unavailable inside a repo
+Prefer the installed `understudy` binary. If it is unavailable inside a repo
 checkout, run through the package script:
 
 ```sh
@@ -77,14 +77,14 @@ node dist/bin.js status --json
 1. Check whether auth is already configured:
 
    ```sh
-   orchestra status --json
+   understudy status --json
    ```
 
 2. If not signed in, register/sign in with the two-phase email-code flow:
 
    ```sh
-   orchestra login --email <developer-email>   # emails a one-time code, then exits
-   orchestra login --code <one-time-code>      # completes the sign-in
+   understudy login --email <developer-email>   # emails a one-time code, then exits
+   understudy login --code <one-time-code>      # completes the sign-in
    ```
 
    In a non-TTY shell (an agent's shell) the first command sends the code and
@@ -101,14 +101,14 @@ node dist/bin.js status --json
 
    Ask the developer to read the one-time code from their inbox. An agent with
    an approved native email connector may instead search narrowly for the fresh
-   Orchestra sign-in email and pass the code to `orchestra login --code`. Read
+   Orchestra sign-in email and pass the code to `understudy login --code`. Read
    only that email, and do not persist the code anywhere else.
 
 3. Confirm workload/key readiness:
 
    ```sh
-   orchestra workloads list --json
-   orchestra keys list --json
+   understudy workloads list --json
+   understudy keys list --json
    ```
 
 4. For frontier-vs-Orchestra comparison, list public model IDs first. If the
@@ -120,7 +120,7 @@ node dist/bin.js status --json
 5. Run the local command through the gateway wrapper only after approval:
 
    ```sh
-   orchestra run -- <local command>
+   understudy run -- <local command>
    ```
 
    **Run this as a background task — do not block the agent thread on it.**
@@ -160,7 +160,7 @@ models by public id.
 1. Discover public model options:
 
    ```sh
-   orchestra models list --json
+   understudy models list --json
    ```
 
 2. Ensure the eval workload exists on the gateway, then has **no route
@@ -169,13 +169,13 @@ models by public id.
    then clear:
 
    ```sh
-   orchestra workloads create \
+   understudy workloads create \
      --from-card .understudy/workload-discovery/workload-card.json
-   orchestra workloads route <workload-name> --clear
+   understudy workloads route <workload-name> --clear
    ```
 
    Use the card's `workload_name` when set, otherwise its `workload_id`, as
-   `<workload-name>`. Skip create if `orchestra workloads list` already shows
+   `<workload-name>`. Skip create if `understudy workloads list` already shows
    that name.
 
 3. Run the frozen eval once per catalog model. Keep the evaluation contract
@@ -209,7 +209,7 @@ comparing a workload's quality and cost across the split.
 1. Discover public model options (public model IDs only; no supplier detail):
 
    ```sh
-   orchestra models list --json
+   understudy models list --json
    ```
 
    The same catalog is enumerable in-band via OpenAI-compatible
@@ -239,7 +239,7 @@ comparing a workload's quality and cost across the split.
    kept as aliases after a rename, then to the one workload with that name.
    When another project holds the same name, send `x-understudy-project`
    (project slug) too, so requests reach that project's workload. Check with
-   `orchestra workloads show <name> --json`: if the `id` is not the workload you
+   `understudy workloads show <name> --json`: if the `id` is not the workload you
    meant, pass `--project <slug>` to the CLI and send the project header.
    A bench harness should always send the workload header and **never assume
    requested == served**: read the canonical legibility headers the gateway
@@ -255,11 +255,11 @@ comparing a workload's quality and cost across the split.
    card id that was never registered returns not-found.
 
    ```sh
-   orchestra workloads create \
+   understudy workloads create \
      --from-card .understudy/workload-discovery/workload-card.json
    ```
 
-   Skip create when `orchestra workloads list` already shows the card's
+   Skip create when `understudy workloads list` already shows the card's
    `workload_name` (or `workload_id` when name is null).
 
 3. Route a workload to a model at a traffic percentage — a per-request split
@@ -268,7 +268,7 @@ comparing a workload's quality and cost across the split.
    name create used (card `workload_name` or `workload_id`):
 
    ```sh
-   orchestra workloads route <workload-name> --model-id gemma-4-12b --traffic-pct 30
+   understudy workloads route <workload-name> --model-id gemma-4-12b --traffic-pct 30
    ```
 
    Clearing the route (`--clear` in place of the model/traffic flags) returns the
@@ -279,7 +279,7 @@ comparing a workload's quality and cost across the split.
    local command works; an eval harness like a verifiers `vf-eval` run is typical.
 
    ```sh
-   orchestra run -- vf-eval <eval-id>
+   understudy run -- vf-eval <eval-id>
    ```
 
 5. Prerequisite for a frontier comparison. For the split to compare the routed

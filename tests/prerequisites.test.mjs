@@ -45,16 +45,16 @@ describe("Node version", () => {
     // Fake the version before the entry point loads, as Node 20 would report it.
     const result = spawnSync(
       process.execPath,
-      ["-e", 'Object.defineProperty(process.versions, "node", { value: "20.11.1" }); process.argv = [process.argv[0], "orchestra", "--version"]; import("./dist/bin.js")'],
+      ["-e", 'Object.defineProperty(process.versions, "node", { value: "20.11.1" }); process.argv = [process.argv[0], "understudy", "--version"]; import("./dist/bin.js")'],
       { encoding: "utf8" },
     );
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
-    assert.match(result.stderr, /^orchestra: Orchestra needs Node 22\.19\.0 or newer; this is Node 20\.11\.1\./);
+    assert.match(result.stderr, /^understudy: Orchestra needs Node 22\.19\.0 or newer; this is Node 20\.11\.1\./);
     assert.doesNotMatch(result.stderr, /\n\s+at /);
   });
 
-  it("lists the prerequisites in orchestra doctor", () => {
+  it("lists the prerequisites in understudy doctor", () => {
     const result = spawnSync(process.execPath, ["dist/bin.js", "doctor"], { encoding: "utf8" });
     const report = JSON.parse(result.stdout);
     assert.equal(report.prerequisites.node.required, MIN_NODE);

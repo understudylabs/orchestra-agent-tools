@@ -81,7 +81,7 @@ it in the background when the user picks it, and onboarding only reports its
 progress. Otherwise, name the model and size and get a yes before any pull.
 
 Sign-in stays with the user. Never read the user's inbox or handle their
-one-time code; ask them to run `orchestra login` in their own terminal.
+one-time code; ask them to run `understudy login` in their own terminal.
 
 ## How to behave with users
 
@@ -103,7 +103,8 @@ OSS from the first commit.
 
 The company and product are **Orchestra** (orchestra.ai), formerly Understudy.
 Current names: repo `understudylabs/orchestra-agent-tools`, npm package
-`@orchestraai/agent-tools`, CLI `orchestra` (alias `understudy`), plugin
+`@orchestraai/agent-tools`, CLI `understudy` (the command `orchestra` belongs to the Orchestra CLI,
+`@orchestraai/cli`), plugin
 `orchestra@orchestra-skills`, home `~/.orchestra` (`~/.understudy` is a symlink
 to it), local model "Orchestra 2B". Call the trained model a "specialist model".
 

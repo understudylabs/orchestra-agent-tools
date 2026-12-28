@@ -189,16 +189,16 @@ describe("runStart", () => {
     assert.equal(calls.ran[0][2], project);
   });
 
-  it("points at orchestra start for later", async () => {
+  it("points at understudy start for later", async () => {
     const { value, calls } = deps({ choose: async () => "later" });
     const result = await runStart(value);
     assert.equal(result.target, "later");
-    assert.match(calls.printed.join("\n"), /orchestra start/);
+    assert.match(calls.printed.join("\n"), /understudy start/);
     assert.deepEqual([calls.ran, calls.copied, calls.opened], [[], [], []]);
   });
 });
 
-describe("installer results for orchestra init", () => {
+describe("installer results for understudy init", () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "orchestra-init-"));
   });

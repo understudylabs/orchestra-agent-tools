@@ -21,7 +21,7 @@ test('last unavailable org supports a clean stop and noninteractive keeps diagno
   const deps = { interactive: true, pick: async () => 'org_a', load: async () => { throw denied(401); }, recover: async another => { assert.equal(another, false); return 'skip'; }, write: () => {} };
   assert.equal(await accessibleOrganization([choices[0]], undefined, deps), undefined);
   deps.interactive = false;
-  await assert.rejects(accessibleOrganization([choices[0]], 'org_a', deps), error => error.status === 401 && error.requestId === 'request_example' && /orchestra login/.test(error.message));
+  await assert.rejects(accessibleOrganization([choices[0]], 'org_a', deps), error => error.status === 401 && error.requestId === 'request_example' && /understudy login/.test(error.message));
 });
 test('server errors are not mislabeled as credential problems', async () => {
   await assert.rejects(accessibleOrganization(choices, 'org_a', { interactive: false, load: async () => { throw denied(500); } }), error => error.status === 500);

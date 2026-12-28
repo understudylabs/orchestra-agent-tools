@@ -121,7 +121,7 @@ submodules and worktrees), and to a trusted tool's name in a program directory
 `unzip -d`), or a file a heredoc patch names; it resolves `~`, `$HOME`,
 quoting, `..` segments and earlier `cd` commands to do so. Writes in the workspace, `/tmp` and `/dev/null` stay
 allowed. Approving benchmark spend stays with the operator: commands that run
-`orchestra trust approve-spend` or name its approvals file
+`understudy trust approve-spend` or name its approvals file
 (`~/.understudy/spend-approvals.json`) are blocked, including inside wrappers
 such as `script -c` or `node -e`. It parses common shell syntax
 (quoting, redirects, chains, heredocs, substitutions, simple `{a,b}` brace

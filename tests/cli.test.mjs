@@ -1414,14 +1414,14 @@ describe("understudy CLI", () => {
     const result = run(["skills", "--search", "gateway"]);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /use-understudy-gateway/);
-    assert.match(result.stdout, /next: orchestra skills --inspect use-understudy-gateway/);
+    assert.match(result.stdout, /next: understudy skills --inspect use-understudy-gateway/);
   });
 
   it("searches pedagogical and verifier training surfaces", () => {
     const pedagogical = run(["skills", "--search", "pedagogical"]);
     assert.equal(pedagogical.status, 0, pedagogical.stderr);
     assert.match(pedagogical.stdout, /local-distillation-lab \(skill\)/);
-    assert.match(pedagogical.stdout, /next: orchestra skills --inspect local-distillation-lab/);
+    assert.match(pedagogical.stdout, /next: understudy skills --inspect local-distillation-lab/);
 
     const verifiers = run(["skills", "--search", "verifiers"]);
     assert.equal(verifiers.status, 0, verifiers.stderr);
@@ -1701,7 +1701,7 @@ describe("understudy CLI", () => {
       assert.equal(payload.candidate_routes[0].kind, "understudy");
       assert.equal(payload.candidate_routes[0].model, "auto");
       assert.equal(payload.candidate_routes[0].approval_required, false);
-      assert.match(payload.recommended_next_command, /orchestra optimize-workload check/);
+      assert.match(payload.recommended_next_command, /understudy optimize-workload check/);
       const saved = JSON.parse(readFileSync(join(repo, ".understudy", "route-decision", "route-decision-packet.json"), "utf8"));
       assert.equal(saved.schema_version, "understudy.route_decision_packet.v1");
     }));
@@ -1751,7 +1751,7 @@ describe("understudy CLI", () => {
   it("routes GEPA setup guidance to skills search", () => {
     const result = run(["optimize-workload"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /orchestra skills --search gepa/);
+    assert.match(result.stdout, /understudy skills --search gepa/);
   });
 
   it("keeps the understand compatibility alias", () => {
@@ -4737,12 +4737,12 @@ class ChainOfThought(Predict):
       assert.equal(payload.ok, true);
       assert.deepEqual(payload.checks.map((entry) => entry.name), ["credentials", "gateway health", "keys", "models", "project", "workloads"]);
       // The pinned project is checked and kept in the suggested probe.
-      assert.equal(payload.next_command, "orchestra gateway probe --provider anthropic --project rehearsal");
+      assert.equal(payload.next_command, "understudy gateway probe --provider anthropic --project rehearsal");
       unpinProject(repo);
       const orgDoctor = await runWithEnvAsync(["--json", "doctor", "--hosted"], env, repo);
       assert.equal(orgDoctor.status, 0, orgDoctor.stderr);
       assert.deepEqual(JSON.parse(orgDoctor.stdout).checks.map((entry) => entry.name), ["credentials", "gateway health", "keys", "models", "workloads"]);
-      assert.equal(JSON.parse(orgDoctor.stdout).next_command, "orchestra gateway probe --provider anthropic");
+      assert.equal(JSON.parse(orgDoctor.stdout).next_command, "understudy gateway probe --provider anthropic");
 
       const probeDoctor = await runWithEnvAsync(["--json", "doctor", "--hosted", "--probe"], env, repo);
       assert.equal(probeDoctor.status, 0, probeDoctor.stderr);
@@ -4818,7 +4818,7 @@ class ChainOfThought(Predict):
   });
 
   it("leaves a third-party ORCHESTRA_API_KEY alone in run", async () => {
-    // getorchestra.io's SDK reads ORCHESTRA_API_KEY; `orchestra run` must
+    // getorchestra.io's SDK reads ORCHESTRA_API_KEY; `understudy run` must
     // neither use it as our key nor overwrite it in the child.
     const home = mkdtempSync(join(tmpdir(), "orchestra-run-foreign-key-home-"));
     const repo = mkdtempSync(join(tmpdir(), "orchestra-run-foreign-key-repo-"));
@@ -5572,7 +5572,7 @@ describe("two-phase email login", () => {
       const sentPayload = JSON.parse(sent.stdout);
       assert.equal(sentPayload.pending, true);
       assert.equal(sentPayload.code_sent_to, "agent@example.com");
-      assert.match(sentPayload.complete_with, /orchestra login --code/);
+      assert.match(sentPayload.complete_with, /understudy login --code/);
       const pendingPath = join(home, ".understudy", "login-pending.json");
       const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
       assert.equal(pending.claim_token, "ct_test_token");
@@ -5611,7 +5611,7 @@ describe("two-phase email login", () => {
       );
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stdout, /One-time code sent to/);
-      assert.match(result.stdout, /orchestra login --code/);
+      assert.match(result.stdout, /understudy login --code/);
     } finally {
       server.close();
       rmSync(home, { recursive: true, force: true });

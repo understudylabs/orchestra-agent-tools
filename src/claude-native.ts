@@ -43,14 +43,14 @@ const StateSchema = z.object({
 });
 export const hasNativeClaudeSetup = () => existsSync(statePath());
 export function readNativeState() {
-  if (!existsSync(statePath())) throw new Error("Claude integration is not enabled. Run orchestra claude-setup.");
+  if (!existsSync(statePath())) throw new Error("Claude integration is not enabled. Run understudy claude-setup.");
   return StateSchema.parse(readJson(statePath()));
 }
 
 export function storedNativeCredential(config: ClaudeNativeConfig): string {
   // Persistent setup is bound to a stored org credential, never an ambient shell API key.
   const entry = readCredentials()?.orgs[config.org];
-  if (!entry || !sameGateway(entry.gateway_url, config.gateway_url)) throw new Error("Claude credential is missing or its gateway changed. Sign in and run orchestra claude-setup again.");
+  if (!entry || !sameGateway(entry.gateway_url, config.gateway_url)) throw new Error("Claude credential is missing or its gateway changed. Sign in and run understudy claude-setup again.");
   return entry.api_key;
 }
 
@@ -90,7 +90,7 @@ async function apply($) {
   const result = await $.process.run(command, {
     stdin: JSON.stringify({ session_id: await $.session.id() }), timeoutMs: 10000,
   });
-  if (result.exitCode !== 0) throw new Error('Run orchestra claude-setup status to diagnose or orchestra claude-setup remove to restore your settings.');
+  if (result.exitCode !== 0) throw new Error('Run understudy claude-setup status to diagnose or understudy claude-setup remove to restore your settings.');
   const env = JSON.parse(result.stdout);
   await $.env.set('ANTHROPIC_CUSTOM_HEADERS', env.ANTHROPIC_CUSTOM_HEADERS);
   // Keep the startup bearer-auth mode: switching to API-key auth here can trigger Claude's login gate.
@@ -100,11 +100,11 @@ async function apply($) {
 }
 export function register(on) {
   on('session.start', async ($, e, next) => {
-    try { await apply($); } catch { $.ui.log('Orchestra setup needs attention. Run orchestra claude-setup status. Inference is blocked until setup succeeds.'); }
+    try { await apply($); } catch { $.ui.log('Orchestra setup needs attention. Run understudy claude-setup status. Inference is blocked until setup succeeds.'); }
     return next(e);
   });
   on('turn.step', async function* ($, e, next) {
-    try { await apply($); } catch { $.ui.log('Orchestra could not initialize this session. Run orchestra claude-setup status.'); return; }
+    try { await apply($); } catch { $.ui.log('Orchestra could not initialize this session. Run understudy claude-setup status.'); return; }
     return yield* next(e);
   });
 }
@@ -232,7 +232,7 @@ export function enableNativeClaude(value: ClaudeNativeConfig, cli: string, node 
   writeNativeJson(settingsPath, { ...before, ...installed, ...(Object.keys(modelDefaults).length ? { modelSettings: mergeModelSettings(before.modelSettings, modelDefaults) } : {}), env: { ...env, ...installed.env } });
   writeNativeJson(onboardingPath, { ...profile, hasCompletedOnboarding: true });
   configureClaudeShell(resolve(cli), node);
-  return { enabled: true, settings_path: settingsPath, next: "Orchestra is enabled for future Claude Code sessions. Open a new terminal, then run claude normally in any repository. In this terminal, run orchestra claude-native-launch. To restore previous settings: orchestra claude-setup remove, then restart Claude." };
+  return { enabled: true, settings_path: settingsPath, next: "Orchestra is enabled for future Claude Code sessions. Open a new terminal, then run claude normally in any repository. In this terminal, run understudy claude-native-launch. To restore previous settings: understudy claude-setup remove, then restart Claude." };
 }
 
 const nativePluginManifests = {
@@ -321,7 +321,7 @@ export function repairNativeClaude(cli: string, node = process.execPath) {
     writeFileSync(join(temp, "register.js"), nativeModSource([node, resolve(cli), "claude-native-env"]), { mode: 0o600 });
     renameSync(join(temp, "register.js"), join(plugin, "hooks", "register.js"));
   } finally { rmSync(temp, { recursive: true, force: true }); }
-  return { repaired: true, preserved_user_edits: preserved, next: "Restart Claude to load the updated Orchestra integration. Routing and model choices are unchanged. Run orchestra claude-setup status to inspect configuration; inference and capture still require a smoke test." };
+  return { repaired: true, preserved_user_edits: preserved, next: "Restart Claude to load the updated Orchestra integration. Routing and model choices are unchanged. Run understudy claude-setup status to inspect configuration; inference and capture still require a smoke test." };
 }
 
 export function removeNativeClaude() {
@@ -409,8 +409,8 @@ export async function launchNativeClaude(args: string[]) {
     return;
   }
   const state = readNativeState();
-  if (!samePath(state.settings_path, claudeSettingsPath())) throw new Error("Run orchestra claude-setup repair to isolate terminal settings from Desktop.");
-  if (!existsSync(state.settings_path)) throw new Error("Orchestra terminal settings are missing. Run orchestra claude-setup repair before launching.");
+  if (!samePath(state.settings_path, claudeSettingsPath())) throw new Error("Run understudy claude-setup repair to isolate terminal settings from Desktop.");
+  if (!existsSync(state.settings_path)) throw new Error("Orchestra terminal settings are missing. Run understudy claude-setup repair before launching.");
   const settings = readJson(state.settings_path);
   const env = { ...process.env, ...object(settings.env ?? {}) } as NodeJS.ProcessEnv;
   const child = spawn("claude", ["--settings", state.settings_path, ...args], { env, stdio: "inherit" });

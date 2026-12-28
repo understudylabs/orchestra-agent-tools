@@ -565,16 +565,16 @@ test("command guard reads bracketed file names that are not valid patterns liter
 
 test("command guard keeps benchmark spend approval with the operator", () => {
   expectBlocked([
-    ["orchestra trust approve-spend", "operator.spend-approval"],
+    ["understudy trust approve-spend", "operator.spend-approval"],
     ["understudy trust approve-spend --request abc", "operator.spend-approval"],
-    ["printf 'yes\\n' | script -qec 'orchestra trust approve-spend' /dev/null", "operator.spend-approval"],
+    ["printf 'yes\\n' | script -qec 'understudy trust approve-spend' /dev/null", "operator.spend-approval"],
     ["(sleep 1; echo yes) | script -q /dev/null node dist/bin.js trust approve-spend", "operator.spend-approval"],
     ["node -e \"require('fs').writeFileSync(process.env.HOME + '/.understudy/spend-approvals.json', '{}')\"", "operator.spend-approval"],
     ["echo '{}' > ~/.understudy/spend-approvals.json", "filesystem.sensitive-path-write"],
-    ["UNDERSTUDY_SPEND_APPROVALS_FILE=/tmp/a.json orchestra benchmarks mcp", "operator.spend-approval"],
+    ["UNDERSTUDY_SPEND_APPROVALS_FILE=/tmp/a.json understudy benchmarks mcp", "operator.spend-approval"],
   ]);
   assert.equal(ruleFor("cd ~/.understudy && cp /tmp/x spend-a*.json"), "filesystem.sensitive-path-write");
-  assert.equal(ruleFor("orchestra trust show"), "allow");
+  assert.equal(ruleFor("understudy trust show"), "allow");
 });
 
 test("command guard refuses options and arguments built at run time (UL-002)", () => {

@@ -50,7 +50,7 @@ export function repositoryFromRemote(remote: string): string {
 export function validateClaudeArgs(args: string[]): void {
   const forbidden = /^(?:--(?:session-id|resume|continue|fork-session|no-session-persistence|settings|setting-sources|worktree|background|bg|cloud|remote|teleport)|-[rcw])(?:=|$)/;
   if (args.some((arg) => forbidden.test(arg) || /^-[rcw]/.test(arg))) {
-    throw new Error("Use orchestra claude --resume <session-id>; Claude session and settings overrides are not supported.");
+    throw new Error("Use understudy claude --resume <session-id>; Claude session and settings overrides are not supported.");
   }
 }
 

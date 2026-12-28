@@ -34,7 +34,7 @@ flow below. For a before/after task comparison, use
 
 ## Resolve CLI
 
-Prefer the installed `orchestra` binary. In this repository checkout:
+Prefer the installed `understudy` binary. In this repository checkout:
 
 ```sh
 npm run build
@@ -52,14 +52,14 @@ Use `node dist/bin.js` in place of `understudy` below when necessary.
 2. For redacted metadata, run:
 
    ```sh
-   orchestra traces export <trace-id> \
+   understudy traces export <trace-id> \
      --out .understudy/traces/<trace-id>
    ```
 
 3. For an explicitly requested full trace, run:
 
    ```sh
-   orchestra traces export <trace-id> \
+   understudy traces export <trace-id> \
      --out .understudy/traces/<trace-id> \
      --include-payload --yes
    ```
@@ -80,7 +80,7 @@ Use `node dist/bin.js` in place of `understudy` below when necessary.
    private viewer:
 
    ```sh
-   orchestra traces build-viewer \
+   understudy traces build-viewer \
      --source .understudy/traces/<trace-id> \
      --trace-id <trace-id> \
      --output .understudy/trace-viewer/<trace-id>
@@ -95,7 +95,7 @@ Resolve one exact organization and workload. With authorization for full
 payloads, export a completed UTC calendar day:
 
 ```sh
-orchestra traces export --org <org-id> \
+understudy traces export --org <org-id> \
   --workload <name-or-id> --date <YYYY-MM-DD> \
   --out .understudy/traces/<run> --include-payload --yes
 ```

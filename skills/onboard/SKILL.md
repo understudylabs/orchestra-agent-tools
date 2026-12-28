@@ -29,8 +29,8 @@ profile schema, interview bank, tooling-detection table — is in
   installer's local model lab already started them or the user asks. Before a
   pull, name the exact model, quantization, and disk size, and get a yes.
 - **Sign-in stays with the user.** Never read the user's inbox or handle their
-  sign-in code. Ask them to run `orchestra login` in their own terminal; if
-  they would rather do it here, run `orchestra login --email <email> --send-code`
+  sign-in code. Ask them to run `understudy login` in their own terminal; if
+  they would rather do it here, run `understudy login --email <email> --send-code`
   and let them type the code into the chat themselves.
 - **Local-first, no upload.** Profiling, interview answers, and the model run
   entirely on the machine. The profile is local; it holds preferences and
@@ -53,7 +53,7 @@ and build an opportunity ledger before any code edits or provider calls.
 
 ## Flow
 
-1. **Check the sign-in.** Run `orchestra status --json`. If `signed_in` is
+1. **Check the sign-in.** Run `understudy status --json`. If `signed_in` is
    false, say what the account is for (a gateway key for routing, captures,
    and hosted runs; local work needs none) and follow the sign-in safety gate.
    Do not block the rest of onboarding on it.
@@ -68,8 +68,8 @@ and build an opportunity ledger before any code edits or provider calls.
    user wants it, name the model (**Orchestra 2B**, catalog id
    `gemma-4-e2b-it-qat-mlx-vlm-understudy`: our MLX 4-bit build of Gemma 4 E2B
    QAT, about 3.6 GB), get a yes, and start
-   `orchestra models runtime install` (needs `uv`) and
-   `orchestra models pull gemma-4-e2b-it-qat-mlx-vlm-understudy` in the
+   `understudy models runtime install` (needs `uv`) and
+   `understudy models pull gemma-4-e2b-it-qat-mlx-vlm-understudy` in the
    background through [`../manage-local-models/SKILL.md`](../manage-local-models/SKILL.md).
    Other machines: say local models are Mac-only for now and move on.
 

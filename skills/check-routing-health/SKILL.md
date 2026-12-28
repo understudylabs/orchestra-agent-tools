@@ -30,7 +30,7 @@ does not write routes or change traffic.
 These endpoints are read-only and carry no side effects. They do not change
 routes, traffic percentages, or provider configuration. Do not print the full
 `sk_*` key in output — mask it to the last 4 characters. Prefer the first-class
-`orchestra reporting` commands, which resolve the signed-in organization and
+`understudy reporting` commands, which resolve the signed-in organization and
 project without exposing credentials to a child process.
 
 ## Vocabulary — use these words, exactly
@@ -52,14 +52,14 @@ Everything you say to the user must use the canonical routing vocabulary:
 
 ## Prerequisites
 
-The developer must be signed in (`orchestra status --json` shows
+The developer must be signed in (`understudy status --json` shows
 `signed_in: true`) and have a project configured. If not, route to
 [`../use-understudy-gateway/SKILL.md`](../use-understudy-gateway/SKILL.md) for
 auth setup first.
 
 ## Resolve CLI
 
-Prefer the installed `orchestra` binary. If it is unavailable inside a repo
+Prefer the installed `understudy` binary. If it is unavailable inside a repo
 checkout, run through the package script:
 
 ```sh
@@ -72,7 +72,7 @@ node dist/bin.js status --json
 1. Confirm auth and organization:
 
    ```sh
-   orchestra status --json
+   understudy status --json
    ```
 
    Extract `org_id` from the output, and `project_slug` if the repository
@@ -85,7 +85,7 @@ node dist/bin.js status --json
    the whole org:
 
    ```sh
-   orchestra reporting summary --window 7d --group-by workload --json
+   understudy reporting summary --window 7d --group-by workload --json
    ```
 
    Rank by `customer_cost_usd` and `requests` (`group_by` defaults to
@@ -97,13 +97,13 @@ node dist/bin.js status --json
    low-leverage generic advice about workloads that barely run.
 
    Organization reporting has no pricing-coverage block. Use
-   `orchestra reporting cost-breakdown --workload-id <workload>` before treating the cost ranking as
+   `understudy reporting cost-breakdown --workload-id <workload>` before treating the cost ranking as
    complete enough for an exact billing claim.
 
 3. Pull the unified per-workload view:
 
    ```sh
-   orchestra reporting workload-status --window 24h --json
+   understudy reporting workload-status --window 24h --json
    ```
 
    One row per workload: `status` (healthy | degraded | idle), the declared
@@ -135,7 +135,7 @@ node dist/bin.js status --json
 5. If `example_request_ids` are present, offer to look them up:
 
    ```sh
-   orchestra captures get <request-id>
+   understudy captures get <request-id>
    ```
 
    If they are empty (or the team needs more ids), pull recent capture
@@ -144,7 +144,7 @@ node dist/bin.js status --json
    ([`reference.md`](reference.md) § Captures metadata list):
 
    ```sh
-   orchestra captures list --workload <workload> --limit 25 --json
+   understudy captures list --workload <workload> --limit 25 --json
    ```
 
 6. If any call fails or a number looks wrong, capture the
@@ -153,7 +153,7 @@ node dist/bin.js status --json
 
 7. If issues are found and the developer wants to roll back, route to
    [`../ramp-and-verify/SKILL.md`](../ramp-and-verify/SKILL.md) or clear the
-   route immediately with `orchestra routes clear <workload>`.
+   route immediately with `understudy routes clear <workload>`.
 
 **Detail views.** `usage-summary` remains the detail tool when the
 org reporting view isn't enough: it carries what
@@ -162,7 +162,7 @@ org reporting doesn't — the computed `cache_read_pct` share, a per-group
 cache token counts are in both:
 
 ```sh
-orchestra reporting usage --window 7d --group-by workload,day --json
+understudy reporting usage --window 7d --group-by workload,day --json
 ```
 
 See [`reference.md`](reference.md) § Usage summary. The

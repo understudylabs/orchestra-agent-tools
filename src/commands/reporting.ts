@@ -287,7 +287,7 @@ async function runCostBreakdown(
   const scope = resolveWorkloadScope(opts);
   const { auth } = scope;
   if (!workloadValue && !scope.project) {
-    throw new Error("Pass --workload-id <name-or-id>, or --project <slug> for one project's workloads. For every workload at once, run `orchestra reporting summary --group-by workload`.");
+    throw new Error("Pass --workload-id <name-or-id>, or --project <slug> for one project's workloads. For every workload at once, run `understudy reporting summary --group-by workload`.");
   }
   const workload = workloadValue ? await resolveWorkload(scope, workloadValue) : null;
   const search = new URLSearchParams({ window });

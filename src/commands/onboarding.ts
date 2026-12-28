@@ -133,7 +133,7 @@ async function quietOnExit(cmd: Command, work: () => Promise<void>): Promise<voi
     await work();
   } catch (error) {
     if (error instanceof Error && error.name === "ExitPromptError") {
-      process.stdout.write(`\n  ${kleur.gray("Stopped. Run `orchestra init` or `orchestra start` any time.")}\n`);
+      process.stdout.write(`\n  ${kleur.gray("Stopped. Run `understudy init` or `understudy start` any time.")}\n`);
       process.exitCode = 130;
       return;
     }
@@ -155,14 +155,14 @@ export function registerOnboardingCommands(program: Command): void {
       await quietOnExit(this, async () => {
         // The installer has just shown its banner; standalone runs get a header.
         if (process.env.ORCHESTRA_INIT_FROM_INSTALLER !== "1") {
-          process.stdout.write(`\n  ${kleur.bold("orchestra")} ${kleur.gray("· Turn AI spend into AI you own.")}\n\n`);
+          process.stdout.write(`\n  ${kleur.bold("understudy")} ${kleur.gray("· Turn AI spend into AI you own.")}\n\n`);
         }
         const outcome = await runInit(opts, systemInitPrompts, readCliVersion());
         printAttention(outcome.attention);
         if (outcome.choice === "desktop") { await manageClaudeDesktop(); return; }
         if (outcome.choice === "gateway") { await setupNativeClaude({ start: opts.start }); return; }
         if (outcome.choice === "cli" || !opts.start) {
-          process.stdout.write(`\n  Run ${kleur.cyan("orchestra start")} when you're ready to start onboarding in a coding agent.\n`);
+          process.stdout.write(`\n  Run ${kleur.cyan("understudy start")} when you're ready to start onboarding in a coding agent.\n`);
           return;
         }
         process.stdout.write("\n");

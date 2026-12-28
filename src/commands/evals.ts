@@ -174,7 +174,7 @@ async function runPublish(cmd: Command, opts: PublishOpts): Promise<void> {
     return;
   }
   if (opts.expectReleaseId === undefined) {
-    throw new Error("Run `orchestra evals publish --preview` first, review its exact contents, then rerun with `--expect-release-id <expected_release_id>`.");
+    throw new Error("Run `understudy evals publish --preview` first, review its exact contents, then rerun with `--expect-release-id <expected_release_id>`.");
   }
   const release = await publishEvalRelease(project, { expectedReleaseId: opts.expectReleaseId });
   if (isJsonMode(cmd)) {

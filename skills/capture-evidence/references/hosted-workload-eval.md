@@ -18,7 +18,7 @@ If no active `understudy.eval-project.v2` exists, explain that the files contain
 prompts, completions, and tool payloads, obtain approval, then run:
 
 ```sh
-orchestra evals build \
+understudy evals build \
   --workload <workload> \
   --name <eval-name> \
   --out .understudy/evals/<eval-dir> \
@@ -60,7 +60,7 @@ Compile the source into the same eval project's benchmark directory; do not use
 the command defaults, which point at global capture/benchmark locations:
 
 ```sh
-orchestra traces build-benchmark \
+understudy traces build-benchmark \
   --source .understudy/evals/<eval-dir>/source/traces \
   --source-index .understudy/evals/<eval-dir>/source/index.jsonl \
   --output .understudy/evals/<eval-dir>/benchmark \
@@ -164,7 +164,7 @@ Keep the environment and verifier trees separate and data-free. See the packaged
 contracts.
 
 ```sh
-orchestra evals check --draft --project .understudy/evals/<eval-dir>
+understudy evals check --draft --project .understudy/evals/<eval-dir>
 ```
 
 The draft command requires the complete authored artifact set, then checks
@@ -207,7 +207,7 @@ fixture needs the same independent basis for why it is wrong. Then run the
 strict check:
 
 ```sh
-orchestra evals check --project .understudy/evals/<eval-dir>
+understudy evals check --project .understudy/evals/<eval-dir>
 ```
 
 The strict command requires confirmed intent and proves the representative
@@ -227,7 +227,7 @@ traces does not authorize it. Only after the owner has recorded the final,
 artifact-bound approval above, prepare the non-uploading preview:
 
 ```sh
-orchestra --json evals publish \
+understudy --json evals publish \
   --project .understudy/evals/<eval-dir> \
   --preview
 ```
@@ -250,7 +250,7 @@ perform the external upload. Only after that separate permission, carry the
 preview's `expected_release_id` into the upload:
 
 ```sh
-orchestra evals publish \
+understudy evals publish \
   --project .understudy/evals/<eval-dir> \
   --expect-release-id <expected_release_id>
 ```

@@ -14,7 +14,7 @@ In a TypeScript project with a local installation of
 
 ```sh
 npm install workflow@5.12.0
-npx orchestra workflows init optimize-workload
+npx understudy workflows init optimize-workload
 ```
 
 The CLI creates `workflows/optimize-workload/workflow.ts` and `workload.ts`.
@@ -89,7 +89,7 @@ credentials, provider responses and artifact locations in private storage.
 
 1. **Prepare the evidence.** Follow the [optimization gates](../skills/optimize-workload/SKILL.md),
    including the check for promptable failures. Run
-   `orchestra optimize-workload check --repo .` where the evidence lives.
+   `understudy optimize-workload check --repo .` where the evidence lives.
    Bind the plan to the four hashes from `optimizeWorkloadCheck(repo)` in
    `@orchestraai/agent-tools/dist/optimize-workload.js`. Use the same
    `splits.json` digest for `search.split_manifest_sha256`. Verify row membership,

@@ -89,7 +89,7 @@ describe("install.sh terminal hand-off", { skip: !hasPty && "needs python3 with 
   it("never hands an interactive program the /dev/tty alias", () => {
     const script = readFileSync(INSTALL_SH, "utf8");
     assert.doesNotMatch(script, /<\/dev\/tty >\/dev\/tty 2>&1/);
-    const commands = [/^\s*if orchestra login --email/, /^\s*codex "\$INITIAL_CLAUDE_PROMPT"/, /^\s*claude \$\{permission_args/, /^\s*exec "\$ORCHESTRA_BIN" init/];
+    const commands = [/^\s*if understudy login --email/, /^\s*codex "\$INITIAL_CLAUDE_PROMPT"/, /^\s*claude \$\{permission_args/, /^\s*exec "\$ORCHESTRA_BIN" init/];
     for (const launch of commands) {
       const line = script.split("\n").find((text) => launch.test(text));
       assert.ok(line, `missing launch ${launch}`);
@@ -97,7 +97,7 @@ describe("install.sh terminal hand-off", { skip: !hasPty && "needs python3 with 
     }
   });
 
-  it("gives orchestra init the real terminal device when curl | bash hands off", () => {
+  it("gives understudy init the real terminal device when curl | bash hands off", () => {
     const sandbox = join(root, "sb");
     const bin = join(sandbox, "bin");
     const prefix = join(sandbox, "prefix");
@@ -114,18 +114,18 @@ case "$*" in
   "prefix -g") echo "${prefix}" ;;
   "view @orchestraai/agent-tools@latest version") echo 0.8.0 ;;
   "view @orchestraai/agent-tools@0.8.0 deprecated") ;;
-  "view @orchestraai/agent-tools@0.8.0 bin --json") echo '{"orchestra":"dist/bin.js"}' ;;
+  "view @orchestraai/agent-tools@0.8.0 bin --json") echo '{"understudy":"dist/bin.js"}' ;;
   "pack @orchestraai/agent-tools@0.8.0 --ignore-scripts --pack-destination "*)
     printf tarball > "$5/orchestraai-agent-tools-0.8.0.tgz" ;;
   "install -g --ignore-scripts "*"/orchestraai-agent-tools-0.8.0.tgz")
     mkdir -p "${pkg}" "${prefix}/bin"
-    cp "${join(bin, "orchestra.stub")}" "${prefix}/bin/orchestra" ;;
+    cp "${join(bin, "understudy.stub")}" "${prefix}/bin/understudy" ;;
   *) exit 1 ;;
 esac
 `);
     writeExecutable(join(bin, "git"), "#!/bin/bash\nexit 1\n");
-    // orchestra: lists an init command, and init records how it got the terminal.
-    writeExecutable(join(bin, "orchestra.stub"), `#!/bin/bash
+    // understudy: lists an init command, and init records how it got the terminal.
+    writeExecutable(join(bin, "understudy.stub"), `#!/bin/bash
 case "$1" in
   --version) echo 0.8.0 ;;
   --help) printf 'Commands:\\n  init [options]  Guided setup\\n' ;;
@@ -144,7 +144,7 @@ esac
     const run = `cd ${JSON.stringify(join(sandbox, "project"))} && cat ${JSON.stringify(INSTALL_SH)} | bash -s -- --lab ${JSON.stringify(join(sandbox, "lab"))}`;
     const result = runInTerminal(run, env, 90);
 
-    assert.ok(existsSync(env.PROBE_OUT), `orchestra init never ran:\n${result.stdout}\n${result.stderr}`);
+    assert.ok(existsSync(env.PROBE_OUT), `understudy init never ran:\n${result.stdout}\n${result.stderr}`);
     const probe = JSON.parse(readFileSync(env.PROBE_OUT, "utf8"));
     assert.deepEqual(probe.argv, ["init"]);
     for (const fd of probe.fds) {

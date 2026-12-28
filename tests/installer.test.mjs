@@ -7,6 +7,22 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 let root;
 
+function shellFunction(script, name) {
+  const start = script.indexOf(`${name}() {`);
+  assert.notEqual(start, -1, name);
+  return script.slice(start, script.indexOf("\n}\n", start) + 3);
+}
+
+function removePreviousGlobalPackageSource() {
+  const script = readFileSync("install.sh", "utf8");
+  const names = script.match(/^PACKAGE_NAME=.*\n(?:#.*\n)*LEGACY_PACKAGE_NAMES=.*$/m)[0];
+  return [names, ...["private_mkdir", "owned_by_agent_tools", "remove_previous_global_package"].map(name => shellFunction(script, name))].join("\n");
+}
+
+function removePreviousGlobalPackageHarness(source, stateDir) {
+  return `say() { printf '%s\\n' "$*"; }\nwarn() { printf 'warn: %s\\n' "$*"; }\nlog() { :; }\nSTATE_DIR=${JSON.stringify(stateDir)}\n${source}\nremove_previous_global_package\n`;
+}
+
 describe("install.sh", () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "understudy-installer-"));
@@ -884,9 +900,7 @@ describe("install.sh", () => {
   });
 
   it("removes earlier global packages and their commands but not a user's own", () => {
-    const script = readFileSync("install.sh", "utf8");
-    const start = script.indexOf("remove_previous_global_package() {");
-    const fn = script.slice(start, script.indexOf("\n}\n", start) + 3);
+    const fn = removePreviousGlobalPackageSource();
     const npmRoot = join(root, "prefix", "lib", "node_modules");
     const prefixBin = join(root, "prefix", "bin");
     // The current scoped folder (a reinstall) plus both earlier names.
@@ -915,9 +929,7 @@ describe("install.sh", () => {
     );
     chmodSync(join(bin, "npm"), 0o755);
 
-    const names = script.match(/^PACKAGE_NAME=.*\n(?:#.*\n)*LEGACY_PACKAGE_NAMES=.*$/m)[0];
-    const harness = `say() { printf '%s\\n' "$*"; }\nwarn() { printf 'warn: %s\\n' "$*"; }\n${names}\n${fn}\nremove_previous_global_package\n`;
-    const result = spawnSync("bash", ["-c", harness], {
+    const result = spawnSync("bash", ["-c", removePreviousGlobalPackageHarness(fn, join(root, "state"))], {
       encoding: "utf8",
       env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
     });
@@ -929,6 +941,45 @@ describe("install.sh", () => {
     assert.throws(() => lstatSync(join(prefixBin, "orchestra")), { code: "ENOENT" });
     assert.throws(() => lstatSync(join(home, ".local", "bin", "understudy")), { code: "ENOENT" });
     assert.equal(readFileSync(join(home, ".local", "bin", "orchestra"), "utf8"), "#!/bin/sh\necho mine\n");
+    assert.doesNotMatch(result.stdout, /warn: .*orchestra/);
+  });
+
+  it("keeps another program's orchestra command when npm removes it with an earlier release", () => {
+    const fn = removePreviousGlobalPackageSource();
+    const npmRoot = join(root, "prefix", "lib", "node_modules");
+    const prefixBin = join(root, "prefix", "bin");
+    const install = join(npmRoot, "@orchestraai", "agent-tools");
+    const other = join(npmRoot, "other-cli");
+    const home = join(root, "home");
+    const bin = join(root, "bin");
+    for (const dir of [install, other]) {
+      mkdirSync(join(dir, "dist"), { recursive: true });
+      writeFileSync(join(dir, "dist", "bin.js"), "");
+    }
+    mkdirSync(prefixBin, { recursive: true });
+    mkdirSync(home, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(join(install, "dist", "bin.js"), join(prefixBin, "understudy"));
+    symlinkSync("../lib/node_modules/other-cli/dist/bin.js", join(prefixBin, "orchestra"));
+    // Like npm with an earlier release installed: uninstall removes every
+    // command name that release listed, wherever the link points.
+    writeFileSync(
+      join(bin, "npm"),
+      `#!/usr/bin/env bash\ncase "$*" in\n  "root -g") printf '%s\\n' "${npmRoot}" ;;\n  "prefix -g") printf '%s\\n' "${join(root, "prefix")}" ;;\n  "uninstall -g @orchestraai/agent-tools") rm -rf "${install}" "${join(prefixBin, "orchestra")}" "${join(prefixBin, "understudy")}" ;;\nesac\nexit 0\n`,
+    );
+    chmodSync(join(bin, "npm"), 0o755);
+
+    const result = spawnSync("bash", ["-c", removePreviousGlobalPackageHarness(fn, join(root, "state"))], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    });
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(existsSync(install), false);
+    assert.equal(readlinkSync(join(prefixBin, "orchestra")), "../lib/node_modules/other-cli/dist/bin.js");
+    assert.throws(() => lstatSync(join(prefixBin, "understudy")), { code: "ENOENT" });
+    assert.equal(existsSync(other), true);
+    assert.deepEqual(readdirSync(join(root, "state")), []);
   });
 
   it("refreshes Cursor and OpenCode links left at another @orchestraai/agent-tools folder", () => {
@@ -1389,7 +1440,7 @@ describe("install.sh", () => {
     const stubs = {
       npm: `#!/bin/bash\nprintf 'npm %s\\n' "$*" >> "${calls}"\ncase "$*" in\n  "root -g") printf '%s\\n' "${join(prefix, "lib", "node_modules")}" ;;\n  "prefix -g") printf '%s\\n' "${prefix}" ;;\n${views}  pack*) ${packFails ? 'exit 1' : 'printf tarball > "$5/orchestraai-agent-tools-0.7.0.tgz"'} ;;\n  view*) exit 1 ;;\nesac\nexit 0\n`,
       git: `#!/bin/bash\nprintf 'git %s\\n' "$*" >> "${calls}"\nexit 1\n`,
-      orchestra: `#!/bin/bash\nprintf 'orchestra %s\\n' "$*" >> "${calls}"\nexit 0\n`,
+      understudy: `#!/bin/bash\nprintf 'understudy %s\\n' "$*" >> "${calls}"\nexit 0\n`,
       uname: `#!/bin/bash\ncase "$1" in\n  -s) echo ${uname[0]} ;;\n  -m) echo ${uname[1]} ;;\n  *) /usr/bin/uname "$@" ;;\nesac\n`,
       date: `#!/bin/bash\nexec /bin/date "$@"\n`,
     };
@@ -1428,7 +1479,7 @@ describe("install.sh", () => {
       npmView: {
         "@orchestraai/agent-tools@latest version": "0.7.0",
         "@orchestraai/agent-tools@0.7.0 deprecated": "",
-        "@orchestraai/agent-tools@0.7.0 bin --json": '{"orchestra":"dist/bin.js","understudy":"dist/bin.js"}',
+        "@orchestraai/agent-tools@0.7.0 bin --json": '{"understudy":"dist/bin.js"}',
       },
     });
     const result = runFlow(["--non-interactive", "--only-step", "1"], stubs);
@@ -1451,7 +1502,7 @@ describe("install.sh", () => {
     const stubs = flowStubs({ packFails: true, npmView: {
       "@orchestraai/agent-tools@latest version": "0.7.0",
       "@orchestraai/agent-tools@0.7.0 deprecated": "",
-      "@orchestraai/agent-tools@0.7.0 bin --json": '{"orchestra":"dist/bin.js"}',
+      "@orchestraai/agent-tools@0.7.0 bin --json": '{"understudy":"dist/bin.js"}',
     }});
     const result = runFlow(["--non-interactive", "--only-step", "1"], stubs);
     assert.notEqual(result.status, 0);
@@ -1476,9 +1527,9 @@ describe("install.sh", () => {
       {
         "@orchestraai/agent-tools@latest version": "0.8.0-beta.1",
         "@orchestraai/agent-tools@0.8.0-beta.1 deprecated": "",
-        "@orchestraai/agent-tools@0.8.0-beta.1 bin --json": '{"orchestra":"dist/bin.js"}',
+        "@orchestraai/agent-tools@0.8.0-beta.1 bin --json": '{"understudy":"dist/bin.js"}',
       },
-      // A stable version that still ships no orchestra command.
+      // A stable version that ships no understudy command.
       {
         "@orchestraai/agent-tools@latest version": "0.7.1",
         "@orchestraai/agent-tools@0.7.1 deprecated": "",
@@ -1508,8 +1559,8 @@ describe("install.sh", () => {
     assert.match(result.stdout, /Downloading the Orchestra 2B model \(about 3\.6 GB\) in the background/);
     waitForCalls(stubs.calls, /models runtime install[\s\S]*models pull|models pull[\s\S]*models runtime install/);
     const callsText = readFileSync(stubs.calls, "utf8");
-    assert.match(callsText, /orchestra models runtime install/);
-    assert.match(callsText, /orchestra models pull gemma-4-e2b-it-qat-mlx-vlm-understudy/);
+    assert.match(callsText, /understudy models runtime install/);
+    assert.match(callsText, /understudy models pull gemma-4-e2b-it-qat-mlx-vlm-understudy/);
     const lab = JSON.parse(readFileSync(join(root, "lab", "install-state", "local-model-lab.json"), "utf8"));
     assert.equal(lab.model, "gemma-4-e2b-it-qat-mlx-vlm-understudy");
     assert.ok(lab.pull.log.endsWith(".log"));
@@ -1525,7 +1576,7 @@ describe("install.sh", () => {
     assert.match(result.stdout, /uv is not installed, so the MLX runtime was not set up/);
     waitForCalls(stubs.calls, /models pull/);
     const callsText = readFileSync(stubs.calls, "utf8");
-    assert.match(callsText, /orchestra models pull gemma-4-e2b-it-qat-mlx-vlm-understudy/);
+    assert.match(callsText, /understudy models pull gemma-4-e2b-it-qat-mlx-vlm-understudy/);
     assert.doesNotMatch(callsText, /models runtime install|brew/);
     assert.equal(JSON.parse(readFileSync(join(root, "lab", "install-state", "local-model-lab.json"), "utf8")).runtime, null);
   });
@@ -1552,14 +1603,14 @@ describe("install.sh", () => {
     assert.equal(existsSync(join(understudyDir, "credentials.json")), true);
     assert.equal(readdirSync(understudyDir).some((name) => name.startsWith("credentials.json.bak-")), false);
 
-    // Not signed in and no terminal: point at `orchestra login`, never sign in for the user.
+    // Not signed in and no terminal: point at `understudy login`, never sign in for the user.
     rmSync(root, { recursive: true, force: true });
     mkdirSync(join(root, "home"), { recursive: true });
     stubs = flowStubs();
     result = runFlow(["--non-interactive", "--from-step", "2", "--agents", "none"], stubs);
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.match(result.stdout, /Not signed in\. Run `orchestra login` in a terminal/);
-    assert.doesNotMatch(existsSync(stubs.calls) ? readFileSync(stubs.calls, "utf8") : "", /orchestra login/);
+    assert.match(result.stdout, /Not signed in\. Run `understudy login` in a terminal/);
+    assert.doesNotMatch(existsSync(stubs.calls) ? readFileSync(stubs.calls, "utf8") : "", /understudy login/);
 
     result = runFlow(["--non-interactive", "--from-step", "2", "--agents", "none", "--skip-login"], stubs);
     assert.match(result.stdout, /Skipping the Orchestra sign-in/);
@@ -1664,8 +1715,8 @@ describe("install.sh", () => {
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.match(result.stdout, /Paste into your coding agent/);
     assert.match(result.stdout, /Use the Orchestra onboarding skill for this project\./);
-    // Signed out: the prompt asks the agent to send the person to `orchestra login`.
-    assert.match(result.stdout, /ask me to run `orchestra login` in my terminal/);
+    // Signed out: the prompt asks the agent to send the person to `understudy login`.
+    assert.match(result.stdout, /ask me to run `understudy login` in my terminal/);
   });
 
   it("installs deprecated OpenCode only when named, with a deprecation notice", () => {
@@ -1705,7 +1756,7 @@ describe("install.sh", () => {
     assert.match(out.slice(block), /mkdir -p .*skills\.bak/);
   });
 
-  it("hands a person at a terminal to orchestra init, and only them", () => {
+  it("hands a person at a terminal to understudy init, and only them", () => {
     const script = readFileSync("install.sh", "utf8");
     const handoff = script.slice(script.indexOf("# A person at a terminal gets the guided setup"), script.indexOf("\nbanner\nif [ \"$FANCY\""));
     // Only full, interactive runs: never --yes, --non-interactive, CI or partial steps.

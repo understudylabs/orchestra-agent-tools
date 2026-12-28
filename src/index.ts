@@ -220,7 +220,7 @@ function inspectSkill(name: string): void {
 function searchSkills(query: string, json: boolean): void {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) {
-    throw new Error("Usage: orchestra skills --search <query>");
+    throw new Error("Usage: understudy skills --search <query>");
   }
   const results = searchSkillDocs(terms).slice(0, 8);
   if (json) {
@@ -229,7 +229,7 @@ function searchSkills(query: string, json: boolean): void {
   }
   if (results.length === 0) {
     console.log(`No skill matches for: ${query}`);
-    console.log("Try: orchestra skills --list");
+    console.log("Try: understudy skills --list");
     return;
   }
   console.log(`Skill search: ${query}`);
@@ -238,7 +238,7 @@ function searchSkills(query: string, json: boolean): void {
     console.log(`  path: ${result.path}`);
     console.log(`  matched: ${result.matches.join(", ")}`);
     if (result.kind === "skill") {
-      console.log(`  next: orchestra skills --inspect ${result.name}`);
+      console.log(`  next: understudy skills --inspect ${result.name}`);
     }
   }
 }
@@ -918,10 +918,11 @@ function registerValueCommands(program: Command): void {
 export function buildProgram(): Command {
   const program = new Command();
   program
-    .name("orchestra")
-    .description("Public Orchestra agent tools and skill-library CLI (also installed as `understudy`)")
+    .name("understudy")
+    .description("Public Orchestra agent tools and skill-library CLI")
     .version(readCliVersion())
-    .option("--json", "Emit machine-readable JSON when supported");
+    .option("--json", "Emit machine-readable JSON when supported")
+    .addHelpText("after", "\nThe command is now `understudy`. The name `orchestra` belongs to the Orchestra CLI (@orchestraai/cli).");
 
   program.command("spine").description("Print the public MVP workflow spine").action(printSpine);
 

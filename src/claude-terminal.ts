@@ -12,7 +12,7 @@ function read(file: string) {
   return existsSync(file) ? readFileSync(file, "utf8") : "";
 }
 export function validateClaudeShell() {
-  if (process.platform === "win32" || (process.env.SHELL && !/\/(?:ba|z)sh$/.test(process.env.SHELL))) throw new Error("Persistent terminal setup supports bash and zsh. Use orchestra claude for an explicit gateway session.");
+  if (process.platform === "win32" || (process.env.SHELL && !/\/(?:ba|z)sh$/.test(process.env.SHELL))) throw new Error("Persistent terminal setup supports bash and zsh. Use understudy claude for an explicit gateway session.");
   const old = saved();
   const bashProfile = [".bash_profile", ".bash_login", ".profile"].map(name => join(homedir(), name)).find(existsSync) ?? join(homedir(), ".bash_profile");
   const current = process.env.SHELL?.endsWith("/bash")

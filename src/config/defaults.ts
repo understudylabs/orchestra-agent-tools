@@ -20,8 +20,6 @@ export function sameGatewayHost(a: string, b: string): boolean {
   return canonical(a) === canonical(b);
 }
 
-export const CLI_NAME = "orchestra";
-/** Pre-rebrand command name; still installed as an alias of `orchestra`. */
-export const LEGACY_CLI_NAME = "understudy";
+export const CLI_NAME = "understudy";
 export const REPO_SLUG = "understudylabs/orchestra-agent-tools";
 export const PACKAGE_NAME = "@orchestraai/agent-tools";

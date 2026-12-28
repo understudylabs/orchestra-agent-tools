@@ -239,7 +239,7 @@ export async function trainRequestJson<T = unknown>(
 
   let creds = allowNoAuth ? null : loadTrainCredentials(storePath);
   if (!creds && !allowNoAuth) {
-    throw new TrainAuthError("Not signed in to Orchestra Train. Run `orchestra train login` first.", 401);
+    throw new TrainAuthError("Not signed in to Orchestra Train. Run `understudy train login` first.", 401);
   }
 
   const doFetch = async (token?: string): Promise<Response> => {

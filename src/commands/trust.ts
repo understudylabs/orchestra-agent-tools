@@ -122,7 +122,7 @@ export function registerTrustCommand(program: Command): void {
       if (!process.stdin.isTTY || !process.stdout.isTTY) {
         console.error(
           "trust approve-spend: needs an interactive terminal. Run it yourself and answer the prompt " +
-            "(or raise the posture with `orchestra trust set bounded_experiments`).",
+            "(or raise the posture with `understudy trust set bounded_experiments`).",
         );
         process.exitCode = 1;
         return;
@@ -137,7 +137,7 @@ export function registerTrustCommand(program: Command): void {
       if (matches.length !== 1) {
         console.error(
           `trust approve-spend: ${matches.length === 0 ? "no" : "more than one"} pending request matches ` +
-            `"${options.request}". See \`orchestra trust approve-spend --list\`.`,
+            `"${options.request}". See \`understudy trust approve-spend --list\`.`,
         );
         process.exitCode = 1;
         return;

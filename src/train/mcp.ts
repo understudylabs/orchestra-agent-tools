@@ -1,5 +1,5 @@
-// `orchestra train mcp` — stdio MCP server wrapping Orchestra Train's /api/train/* endpoints
-// using the user-scoped WorkOS PKCE credential stored by `orchestra train login`.
+// `understudy train mcp` — stdio MCP server wrapping Orchestra Train's /api/train/* endpoints
+// using the user-scoped WorkOS PKCE credential stored by `understudy train login`.
 // All stdout is MCP JSON-RPC; diagnostics go to stderr only.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";

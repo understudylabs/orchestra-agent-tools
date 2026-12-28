@@ -50,7 +50,7 @@ test('Desktop status gives recovery without claiming inference verification',()=
  assert.match(desktopStatusText({configured:false,verified:false}),/setup/);
  const healthy={configured:true,verified:false,active:true,drift:false,credentialAvailable:true,helperAvailable:true,config};
  assert.match(desktopStatusText(healthy),/do not verify inference/);
- assert.match(desktopStatusText({...healthy,credentialAvailable:false}),/orchestra login/);
+ assert.match(desktopStatusText({...healthy,credentialAvailable:false}),/understudy login/);
  assert.match(desktopStatusText({...healthy,helperAvailable:false}),/helper is missing/);
  assert.match(desktopStatusText({...healthy,drift:true}),/preserve any profile edits/);
 });

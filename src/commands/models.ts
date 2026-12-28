@@ -284,7 +284,7 @@ async function runPull(cmd: Command, model: string | undefined, opts: PullOpts):
     throw new Error("--session-url can only be used with one model id.");
   }
   if (!opts.all && !model) {
-    throw new Error("Usage: orchestra models pull <model-id> or orchestra models pull --all");
+    throw new Error("Usage: understudy models pull <model-id> or understudy models pull --all");
   }
   const catalog = await fetchSnapshotCatalog();
   if (!opts.json && !isJsonMode(cmd)) {

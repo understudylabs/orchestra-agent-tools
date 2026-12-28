@@ -54,7 +54,7 @@ export async function chooseCodingWorkload(auth: CodingScope, workloads: Workloa
     if (!existing) throw new Error("Workload: selection is not available.");
     return existing;
   }
-  if (!deps.interactive) throw new Error("Supply --workload in noninteractive mode. Run orchestra claude-setup interactively to create a Claude Code workload.");
+  if (!deps.interactive) throw new Error("Supply --workload in noninteractive mode. Run understudy claude-setup interactively to create a Claude Code workload.");
   const recommended = workloads.find(workload => workload.name === CLAUDE_WORKLOAD);
   const choice = await deps.select([
     recommended
@@ -66,7 +66,7 @@ export async function chooseCodingWorkload(auth: CodingScope, workloads: Workloa
   if (!await deps.confirm()) return;
   const capture = await deps.capture();
   try { return await deps.create(capture); } catch (error) {
-    if (error instanceof UnderstudyApiError && error.status === 409) throw new Error("The claude-code workload was just created. Run orchestra claude-setup again to select it.");
+    if (error instanceof UnderstudyApiError && error.status === 409) throw new Error("The claude-code workload was just created. Run understudy claude-setup again to select it.");
     if (error instanceof UnderstudyApiError && error.status === 403) throw new Error("You cannot create workloads in this organization. Ask an administrator to create claude-code, or rerun setup and choose an existing workload.");
     throw error;
   }

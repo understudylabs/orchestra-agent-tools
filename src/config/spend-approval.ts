@@ -6,7 +6,7 @@
  * `bounded_experiments`+ spend-adjacent requests proceed. Below it, the
  * operator can still approve ONE specific request without raising the
  * posture: the guard records the blocked request as pending, the operator
- * answers an interactive prompt (`orchestra trust approve-spend`, terminal
+ * answers an interactive prompt (`understudy trust approve-spend`, terminal
  * only), and that issues a single-use, short-lived approval bound to the
  * digest of that exact request. The guard consumes the approval when the
  * identical request is made again. Tool arguments never carry consent.
@@ -162,7 +162,7 @@ function writeFile(file: SpendApprovalsFile, env: NodeJS.ProcessEnv): void {
 
 /**
  * Record a blocked request so the operator can review it with
- * `orchestra trust approve-spend`. Newest first; a repeat of the same
+ * `understudy trust approve-spend`. Newest first; a repeat of the same
  * request moves to the front instead of duplicating.
  */
 export function recordPendingSpendRequest(

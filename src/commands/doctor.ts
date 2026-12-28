@@ -46,7 +46,7 @@ export function registerDoctorCommand(
 
 async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
   const checks: Check[] = [];
-  let nextCommand = "orchestra login --email you@company.com";
+  let nextCommand = "understudy login --email you@company.com";
   let auth: ReturnType<typeof resolveAuth> | null = null;
 
   try {
@@ -88,7 +88,7 @@ async function runHostedDoctor(cmd: Command, opts: DoctorOpts): Promise<void> {
     else await listWorkloads(auth!);
   });
 
-  nextCommand = `orchestra gateway probe --provider anthropic${resolvedProject?.slug ? ` --project ${resolvedProject.slug}` : ""}`;
+  nextCommand = `understudy gateway probe --provider anthropic${resolvedProject?.slug ? ` --project ${resolvedProject.slug}` : ""}`;
 
   if (opts.probe && checks.every((entry) => entry.ok)) {
     await check("gateway probe", checks, async () => {

@@ -58,7 +58,7 @@ describe("spend approvals file", () => {
   });
 });
 
-describe("orchestra trust approve-spend", () => {
+describe("understudy trust approve-spend", () => {
   it("refuses to approve without an interactive terminal", () => {
     const env = envWith("cli.json");
     recordPendingSpendRequest("queue_run", { slug: "s", models: ["a", "b"] }, env);

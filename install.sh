@@ -96,7 +96,7 @@ Options:
   --resume              continue from the next unfinished install step
   --from-step N         start from step 1, 2, or 3
   --only-step N         run only step 1, 2, or 3
-  --skip-login          do not prompt for an Orchestra sign-in (run `orchestra login` later)
+  --skip-login          do not prompt for an Orchestra sign-in (run `understudy login` later)
   --keep-login          keep an existing sign-in (default)
   --fresh-login         sign out an existing sign-in first, for demos
   --local-models        Apple Silicon only: start the MLX runtime install and the
@@ -820,7 +820,7 @@ summarize_agent_adapters() {
   local name status reason installed=0 unmet=0 selection
   selection="$(normalize_agent_platform "$AGENT_PLATFORMS")"
   ADAPTERS_ATTEMPTED=1
-  # Machine-readable copy for `orchestra init`, which runs this step for a person.
+  # Machine-readable copy for `understudy init`, which runs this step for a person.
   private_mkdir "$STATE_DIR"
   printf '%s' "$ADAPTER_RESULTS" >"$STATE_DIR/adapter-results.txt"
   QUIET_DETAIL=0
@@ -863,7 +863,7 @@ EOF
     printf '\n'
     fail_line "${B}NO CODING-AGENT PLUGIN WAS INSTALLED.${R}"
     warn "The adapter selection was '$AGENT_PLATFORMS', but every candidate was skipped or failed (reasons above)."
-    warn "The orchestra CLI is installed, but the Orchestra skills are NOT available in any coding agent until an adapter is installed."
+    warn "The understudy CLI is installed, but the Orchestra skills are NOT available in any coding agent until an adapter is installed."
     manual_adapter_instructions
     say "Install log: $LOG_FILE"
   elif [ "$installed" -eq 0 ] && [ "$selection" != "none" ]; then
@@ -936,10 +936,31 @@ confirm() {
   case "$answer" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 
+# True when a command file or link belongs to an agent-tools install.
+owned_by_agent_tools() {
+  if [ -L "$1" ]; then
+    readlink "$1" 2>/dev/null | grep -qE 'orchestraai/agent-tools|orchestra-agent-tools|understudy-agent-tools'
+  else
+    [ -f "$1" ] && grep -qE 'orchestraai/agent-tools|orchestra-agent-tools|understudy-agent-tools' "$1" 2>/dev/null
+  fi
+}
+
 remove_previous_global_package() {
-  local global_root global_prefix package_name package_path bin_path bin_name
+  local global_root global_prefix package_name package_path bin_path bin_name other_orchestra other_backup
   global_root="$(npm root -g)"
   global_prefix="$(npm prefix -g)"
+
+  # Earlier releases also installed the command as `orchestra`. npm
+  # removes a command name listed by the old release even when another
+  # package owns it now, so an `orchestra` command that is not ours is
+  # kept aside during the uninstall and put back if npm removed it.
+  other_orchestra="$global_prefix/bin/orchestra"
+  other_backup=""
+  if { [ -e "$other_orchestra" ] || [ -L "$other_orchestra" ]; } && ! owned_by_agent_tools "$other_orchestra"; then
+    private_mkdir "$STATE_DIR"
+    other_backup="$(mktemp -d "$STATE_DIR/other-orchestra.XXXXXX")"
+    cp -pP "$other_orchestra" "$other_backup/orchestra"
+  fi
 
   # shellcheck disable=SC2086 # LEGACY_PACKAGE_NAMES is a space-separated list.
   for package_name in "$PACKAGE_NAME" $LEGACY_PACKAGE_NAMES; do
@@ -953,23 +974,39 @@ remove_previous_global_package() {
     fi
   done
   rmdir "$global_root/@understudylabs" 2>/dev/null || true
+  if [ -n "$other_backup" ]; then
+    if [ ! -e "$other_orchestra" ] && [ ! -L "$other_orchestra" ]; then
+      mv "$other_backup/orchestra" "$other_orchestra"
+      log "Restored the orchestra command of another program at $other_orchestra"
+    fi
+    rm -rf "$other_backup"
+  fi
 
-  # The package installs `orchestra` and the legacy `understudy` alias.
-  for bin_name in orchestra understudy; do
+  # The package installs `understudy`. Earlier releases also installed
+  # `orchestra`; only a copy of that one that points into agent-tools is
+  # removed, never another program's `orchestra`.
+  for bin_name in understudy orchestra; do
     for bin_path in "$global_prefix/bin/$bin_name" "$HOME/.local/bin/$bin_name"; do
       [ -e "$bin_path" ] || [ -L "$bin_path" ] || continue
-      if [ -L "$bin_path" ] && readlink "$bin_path" 2>/dev/null | grep -qE 'orchestraai/agent-tools|orchestra-agent-tools|understudy-agent-tools'; then
+      if [ -L "$bin_path" ] && owned_by_agent_tools "$bin_path"; then
         say "Removing stale Orchestra command at $bin_path"
         rm -f "$bin_path"
+      elif [ "$bin_name" = "orchestra" ]; then
+        continue
       elif [ -f "$bin_path" ] && [ "$bin_path" != "$global_prefix/bin/$bin_name" ]; then
         # Not created by npm or this installer: a user's own wrapper stays.
         warn "Leaving existing $bin_path in place; if its directory precedes $global_prefix/bin in PATH it will shadow the newly installed $bin_name command."
-      elif [ -f "$bin_path" ] && grep -qE 'orchestraai/agent-tools|orchestra-agent-tools|understudy-agent-tools' "$bin_path" 2>/dev/null; then
+      elif [ -f "$bin_path" ] && owned_by_agent_tools "$bin_path"; then
         say "Removing stale Orchestra command at $bin_path"
         rm -f "$bin_path"
       fi
     done
   done
+}
+
+# Said once per run, after the CLI is installed.
+say_command_name() {
+  QUIET_DETAIL=0 say "The command is now \`understudy\`. The name \`orchestra\` belongs to the Orchestra CLI (@orchestraai/cli); use \`understudy <command>\` in your own scripts."
 }
 
 # Record where this install came from next to package-commit, so a redirected
@@ -1002,7 +1039,7 @@ install_from_npm_registry() {
   fi
   # npm can point latest at a pre-release stand-in (0.0.0-stage while a
   # staged publish awaits approval) that ships no CLI. Only a release that
-  # declares the orchestra command may replace a working install; a
+  # declares the understudy command may replace a working install; a
   # pre-release is used only when UNDERSTUDY_INSTALL_VERSION names it.
   case "$version" in
     *-*)
@@ -1012,14 +1049,14 @@ install_from_npm_registry() {
       fi
       ;;
   esac
-  if ! npm view "$PACKAGE_NAME@$version" bin --json 2>>"$LOG_FILE" | grep -q '"orchestra"'; then
-    log "npm $PACKAGE_NAME@$version does not declare the orchestra command"
+  if ! npm view "$PACKAGE_NAME@$version" bin --json 2>>"$LOG_FILE" | grep -q '"understudy"'; then
+    log "npm $PACKAGE_NAME@$version does not declare the understudy command"
     return 1
   fi
   say "Installing $PACKAGE_NAME@$version from npm."
   download_dir="$(mktemp -d "$STATE_DIR/npm-download.XXXXXX")"
   package_tarball="$download_dir/orchestraai-agent-tools-$version.tgz"
-  if ! run_logged "Download the orchestra package" npm pack "$PACKAGE_NAME@$version" --ignore-scripts --pack-destination "$download_dir"; then
+  if ! run_logged "Download the Orchestra package" npm pack "$PACKAGE_NAME@$version" --ignore-scripts --pack-destination "$download_dir"; then
     rm -rf "$download_dir"
     return 1
   fi
@@ -1028,7 +1065,7 @@ install_from_npm_registry() {
     return 1
   fi
   remove_previous_global_package
-  if ! run_logged "Install the orchestra command" npm install -g --ignore-scripts "$package_tarball"; then
+  if ! run_logged "Install the understudy command" npm install -g --ignore-scripts "$package_tarball"; then
     rm -rf "$download_dir"
     return 1
   fi
@@ -1129,12 +1166,12 @@ install_understudy_package() {
   (cd "$INSTALL_SOURCE_DIR" && run_logged "Pack Orchestra" npm pack . --ignore-scripts --pack-destination "$STATE_DIR")
   # Only now that a replacement tarball exists is the previous CLI removed.
   remove_previous_global_package
-  run_logged "Install the orchestra command" npm install -g --ignore-scripts "$package_tarball"
+  run_logged "Install the understudy command" npm install -g --ignore-scripts "$package_tarball"
   rm -rf "$INSTALL_SOURCE_DIR"
 }
 
 # ── sign-in ──────────────────────────────────────────────────────────
-# The user signs in here, in their own terminal: `orchestra login --email`
+# The user signs in here, in their own terminal: `understudy login --email`
 # emails a one-time code and prompts for it, so the code never passes
 # through a coding agent. --fresh-login first resets the login state (for
 # demos); everything else under ~/.understudy is preserved.
@@ -1234,18 +1271,18 @@ terminal_device() {
 }
 
 # Without a terminal (CI, --yes, agent shells) there is nobody to type the
-# code, so the sign-in is left for `orchestra login` later.
+# code, so the sign-in is left for `understudy login` later.
 sign_in_in_terminal() {
   local answer email terminal
   [ -z "$ONLY_STEP" ] || return 0
   [ -f "$CREDENTIALS_FILE" ] && return 0
   if [ "$SKIP_LOGIN" = "1" ]; then
-    say "Skipping the Orchestra sign-in; run \`orchestra login\` when you want an account."
+    say "Skipping the Orchestra sign-in; run \`understudy login\` when you want an account."
     return 0
   fi
-  need orchestra || return 0
+  need understudy || return 0
   if [ "$YES" = "1" ] || noninteractive_enabled || ! { : </dev/tty >/dev/tty; } 2>/dev/null; then
-    say "Not signed in. Run \`orchestra login\` in a terminal to create or sign in to your Orchestra account."
+    say "Not signed in. Run \`understudy login\` in a terminal to create or sign in to your Orchestra account."
     return 0
   fi
   section "Sign in to Orchestra"
@@ -1258,21 +1295,21 @@ sign_in_in_terminal() {
   read -r answer </dev/tty 2>/dev/null || return 0
   case "$answer" in
     s|S|skip|SKIP)
-      say "Skipped. Run \`orchestra login\` when you want an account."
+      say "Skipped. Run \`understudy login\` when you want an account."
       return 0
       ;;
   esac
   email="${answer:-$KNOWN_EMAIL}"
   if [ -z "$email" ]; then
-    say "No email entered. Run \`orchestra login\` when you want an account."
+    say "No email entered. Run \`understudy login\` when you want an account."
     return 0
   fi
-  log "RUN orchestra login --email <redacted>"
+  log "RUN understudy login --email <redacted>"
   terminal="$(terminal_device)"
-  if orchestra login --email "$email" <"$terminal" >"$terminal" 2>&1; then
+  if understudy login --email "$email" <"$terminal" >"$terminal" 2>&1; then
     ok "Signed in to Orchestra."
   else
-    warn "The sign-in did not finish; the install continues. Run \`orchestra login\` to try again."
+    warn "The sign-in did not finish; the install continues. Run \`understudy login\` to try again."
   fi
 }
 
@@ -1293,7 +1330,7 @@ ensure_uv_for_local_models() {
       run_logged "Install uv with Homebrew" brew install uv && return 0
     fi
   fi
-  warn "uv is not installed, so the MLX runtime was not set up. Install uv (brew install uv, or see https://docs.astral.sh/uv/), then run: orchestra models runtime install"
+  warn "uv is not installed, so the MLX runtime was not set up. Install uv (brew install uv, or see https://docs.astral.sh/uv/), then run: understudy models runtime install"
   return 1
 }
 
@@ -1305,8 +1342,8 @@ start_local_model_lab() {
     warn "The local model lab needs an Apple Silicon Mac; skipping it."
     return 0
   fi
-  if ! need orchestra; then
-    warn "The orchestra command is not on PATH; skipping the local model lab."
+  if ! need understudy; then
+    warn "The understudy command is not on PATH; skipping the local model lab."
     return 0
   fi
   step_section "Local model lab"
@@ -1315,11 +1352,11 @@ start_local_model_lab() {
   runtime_log="$LOG_DIR/mlx-runtime-$(date -u +"%Y%m%dT%H%M%SZ").log"
   pull_log="$LOG_DIR/model-pull-$(date -u +"%Y%m%dT%H%M%SZ").log"
   if ensure_uv_for_local_models; then
-    nohup orchestra models runtime install >"$runtime_log" 2>&1 </dev/null &
+    nohup understudy models runtime install >"$runtime_log" 2>&1 </dev/null &
     runtime_pid="$!"
     ok "Installing the managed MLX runtime in the background."
   fi
-  nohup orchestra models pull "$LOCAL_MODEL_ID" >"$pull_log" 2>&1 </dev/null &
+  nohup understudy models pull "$LOCAL_MODEL_ID" >"$pull_log" 2>&1 </dev/null &
   pull_pid="$!"
   ok "Downloading the Orchestra 2B model (about 3.6 GB) in the background."
   node -e '
@@ -1440,7 +1477,7 @@ compose_initial_prompt() {
     INITIAL_CLAUDE_PROMPT="Use the Orchestra onboarding skill for this project."
   fi
   if [ ! -f "$CREDENTIALS_FILE" ]; then
-    INITIAL_CLAUDE_PROMPT="$INITIAL_CLAUDE_PROMPT I'm not signed in to Orchestra yet; if an account is needed, ask me to run \`orchestra login\` in my terminal."
+    INITIAL_CLAUDE_PROMPT="$INITIAL_CLAUDE_PROMPT I'm not signed in to Orchestra yet; if an account is needed, ask me to run \`understudy login\` in my terminal."
   fi
   if [ "$LOCAL_MODEL_LAB_STARTED" = "1" ]; then
     INITIAL_CLAUDE_PROMPT="$INITIAL_CLAUDE_PROMPT The installer started the local model lab in the background."
@@ -2313,7 +2350,7 @@ case "$OUTPUT_MODE" in
 esac
 
 # A person at a terminal gets the guided setup from the CLI itself
-# (`orchestra init`: menus, a checklist, sign-in, and the start screen). The
+# (`understudy init`: menus, a checklist, sign-in, and the start screen). The
 # installer only installs the CLI first. Scripts, CI, --yes and partial runs
 # keep the installer's own steps below.
 if [ "$HUMAN_RUN" = "1" ] && [ -z "$ONLY_STEP" ] && [ "$START_STEP" = "1" ] && [ "$RESUME" = "0" ] && [ "${UNDERSTUDY_INSTALL_GUIDED:-1}" = "1" ]; then
@@ -2322,13 +2359,14 @@ if [ "$HUMAN_RUN" = "1" ] && [ -z "$ONLY_STEP" ] && [ "$START_STEP" = "1" ] && [
   QUIET_DETAIL=1
   install_understudy_package
   QUIET_DETAIL=0
+  say_command_name
   PKG_DIR="$(npm root -g)/$PACKAGE_NAME"
-  if need orchestra; then
-    UNDERSTUDY_HOME_MIGRATION=1 orchestra --version >/dev/null 2>>"$LOG_FILE" || true
+  if need understudy; then
+    UNDERSTUDY_HOME_MIGRATION=1 understudy --version >/dev/null 2>>"$LOG_FILE" || true
   fi
   mark_step_done 1
   [ "$KEEP_LOGIN" = "1" ] || prepare_agent_first_signin
-  ORCHESTRA_BIN="$(command -v orchestra || printf '%s/bin/orchestra' "$(npm prefix -g)")"
+  ORCHESTRA_BIN="$(command -v understudy || printf '%s/bin/understudy' "$(npm prefix -g)")"
   # `init --help` is no test: commander answers it with the top-level help and
   # exit 0 on CLIs that have no init command. Look for init in the command list.
   if "$ORCHESTRA_BIN" --help 2>/dev/null | grep -qE '^[[:space:]]+init([[:space:]]|$)'; then
@@ -2339,7 +2377,7 @@ if [ "$HUMAN_RUN" = "1" ] && [ -z "$ONLY_STEP" ] && [ "$START_STEP" = "1" ] && [
     [ "$AGENT_PLATFORMS_EXPLICIT" = "1" ] && INIT_ARGS+=(--agents "$AGENT_PLATFORMS")
     lower_my_ant_bill_enabled && INIT_ARGS+=(--lower-anthropic-bill)
     [ "$LAUNCH_CLAUDE" = "1" ] || INIT_ARGS+=(--no-start)
-    log "EXEC orchestra init ${INIT_ARGS[*]:-}"
+    log "EXEC understudy init ${INIT_ARGS[*]:-}"
     export UNDERSTUDY_LAB="$LAB" ORCHESTRA_INIT_FROM_INSTALLER=1
     terminal="$(terminal_device)"
     exec "$ORCHESTRA_BIN" init ${INIT_ARGS[@]+"${INIT_ARGS[@]}"} <"$terminal" >"$terminal" 2>&1
@@ -2376,7 +2414,7 @@ report_agent_selection
 say "${B}Install plan${R}"
 say "  ${G2}1.${R} Install the Orchestra CLI."
 if [ "$SKIP_LOGIN" = "1" ]; then
-  say "  ${G3}·${R}  Skip the Orchestra sign-in (run \`orchestra login\` later)."
+  say "  ${G3}·${R}  Skip the Orchestra sign-in (run \`understudy login\` later)."
 elif [ "$KEEP_LOGIN" = "0" ]; then
   say "  ${G3}·${R}  Sign out any existing sign-in first (--fresh-login; backup kept), then sign in here."
 else
@@ -2412,15 +2450,16 @@ if should_run_step 1; then
   QUIET_DETAIL="$QUIET_RUN"
   install_understudy_package
   QUIET_DETAIL=0
-  if [ "$QUIET_RUN" = "1" ] && need orchestra; then
-    ok "Orchestra CLI $(orchestra --version 2>/dev/null || true)"
+  if [ "$QUIET_RUN" = "1" ] && need understudy; then
+    ok "Orchestra CLI $(understudy --version 2>/dev/null || true)"
   fi
+  say_command_name
   PKG_DIR="$(npm root -g)/$PACKAGE_NAME"
   # Move ~/.understudy to ~/.orchestra (leaving a symlink) now, before the
   # coding agent starts; every path this installer writes later goes through
   # the symlink. The CLI only does this when asked, so stderr stays visible.
-  if need orchestra; then
-    UNDERSTUDY_HOME_MIGRATION=1 orchestra --version >/dev/null || true
+  if need understudy; then
+    UNDERSTUDY_HOME_MIGRATION=1 understudy --version >/dev/null || true
   fi
   mark_step_done 1
 else
@@ -2470,10 +2509,10 @@ else
     say "  Devin: ask Devin to use the Orchestra onboarding skill for this project. For persistent installs, run this installer with --yes --agents devin --no-launch-agent in the Devin environment blueprint."
   elif [ "$ADAPTERS_INSTALLED_COUNT" -eq 0 ]; then
     if [ "$(normalize_agent_platform "$AGENT_PLATFORMS")" = "none" ]; then
-      say "The installer is done. No coding-agent plugins were requested, so only the orchestra CLI was installed."
+      say "The installer is done. No coding-agent plugins were requested, so only the understudy CLI was installed."
       say "Rerun this installer with --agents claude-code (or another adapter) when you want the skills inside a coding agent."
     elif [ "${ADAPTERS_UNMET_COUNT:-0}" -eq 0 ]; then
-      say "The installer is done. Every selected coding-agent adapter was disabled by a flag (e.g. --no-claude), so only the orchestra CLI was installed."
+      say "The installer is done. Every selected coding-agent adapter was disabled by a flag (e.g. --no-claude), so only the understudy CLI was installed."
       say "Rerun this installer without the disable flag (or with --agents <adapter>) when you want the skills inside a coding agent."
     else
       fail_line "The installer finished, but no coding-agent plugin was installed — the Orchestra skills are NOT ready in any coding agent."

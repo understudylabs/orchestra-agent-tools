@@ -133,7 +133,7 @@ const RULE_INFO: Record<RuleId, RuleInfo> = {
   },
   "operator.spend-approval": {
     reason:
-      "Approving benchmark spend is for the operator only: they run `orchestra trust approve-spend` themselves in a terminal. Commands may not run it or change its approvals file.",
+      "Approving benchmark spend is for the operator only: they run `understudy trust approve-spend` themselves in a terminal. Commands may not run it or change its approvals file.",
     severity: "high",
   },
   "shell.program-launcher-option": {
